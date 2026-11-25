@@ -79,6 +79,10 @@ export type WorkflowOptions = {
   instructions?: string;
   /** Advanced settings, only what differs from the defaults. See `backend/src/workflows/settings.py`. */
   advanced?: Record<string, WorkflowSettingValue>;
+  gemini_api_key?: string;
+  analyze_transcript?: boolean;
+  analyze_comments?: boolean;
+  analyze_chat?: boolean;
 };
 
 export type WorkflowSettingValue = boolean | number | string;

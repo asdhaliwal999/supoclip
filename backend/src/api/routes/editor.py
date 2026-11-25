@@ -328,6 +328,24 @@ async def prepare(
     return {"status": "preparing"}
 
 
+@router.post("/{task_id}/clips/{clip_id}/editor/expand", status_code=201)
+async def expand_clip_editor(
+    task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Create a new clip copying this one but expanded by ±N minutes (default 5m before & after)."""
+    task, clip, session = await owned_context(request, db, task_id, clip_id)
+    try:
+        payload = await _read_json_object(request)
+    except Exception:
+        payload = {}
+    before_sec = float(payload.get("before_seconds", 300))
+    after_sec = float(payload.get("after_seconds", 300))
+    from ...services.task_service import TaskService
+    task_service = TaskService(db)
+    result = await task_service.extend_clip_context(task_id, clip_id, before_sec, after_sec)
+    return result
+
+
 @router.patch("/{task_id}/clips/{clip_id}/editor")
 async def save(
     task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
@@ -406,17 +424,27 @@ async def media(
     db: AsyncSession = Depends(get_db, scope="function"),
 ):
     _, session = await context(request, db, task_id, clip_id)
-    if asset not in {"clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4"}:
+    if asset not in {"clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4", "source.mp4"}:
         raise HTTPException(404, "Preview not ready")
-    redirect = await _stored_media(MediaStorage(), session, asset, asset)
+    download = request.query_params.get("download") in {"1", "true"}
+    redirect = await _stored_media(MediaStorage(), session, asset, asset, attachment=download)
     if redirect is not None:
         return redirect
     if not (session.directory / asset).exists():
         raise HTTPException(404, "Preview not ready")
+    headers = {"Cache-Control": "private, no-cache"}
+    if download:
+        if asset == "source.mp4":
+            filename = f"youtube-source-{clip_id[:8]}.mp4"
+        elif asset == "clean.mp4":
+            filename = f"clip-{clip_id[:8]}-clean.mp4"
+        else:
+            filename = asset
+        headers["Content-Disposition"] = f'attachment; filename="{filename}"'
     return FileResponse(
         session.directory / asset,
         media_type="video/mp4" if asset.endswith("mp4") else "image/jpeg",
-        headers={"Cache-Control": "private, no-cache"},
+        headers=headers,
     )
 
 

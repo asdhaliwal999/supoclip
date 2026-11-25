@@ -510,6 +510,15 @@
       "tooLong": "Pick {max} minutes or less."
     }
   },
+  "customRange": {
+    "chip": "Time range",
+    "tooltip": "Clip specific timeframe",
+    "remove": "Remove time range",
+    "endPlaceholder": "End of video",
+    "hint": "Only this part of the video will be downloaded and processed.",
+    "fromTime": "From {start} to end",
+    "untilTime": "From start to {end}"
+  },
   "tooLongPanel": {
     "title": "This {runtime} video is over your {minutes}-minute limit",
     "body": "Pick a part up to {minutes} minutes and we'll clip just that. Only that part counts toward your minutes.",

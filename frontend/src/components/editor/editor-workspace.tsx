@@ -15,6 +15,7 @@ import {
   Keyboard,
   Layers,
   Loader2,
+  Maximize2,
   MoreHorizontal,
   RefreshCw,
   Redo2,
@@ -57,6 +58,7 @@ import { Timeline } from "./timeline";
 import { Inspector, type InspectorTab } from "./inspector";
 import { ExportPanel, readyEditor, type ClipSummary } from "./export-panel";
 import { partTitle } from "@/components/app/clip-wall";
+import { ExtendContextDialog } from "@/components/extend-context-dialog";
 import { AIPrompt } from "./ai-prompt";
 import {
   BrowserBackupsDialog,
@@ -152,6 +154,7 @@ export function EditorWorkspace({
   const [selectedCue, setSelectedCue] = useState<string | null>(null);
   const fxCueId = selectedCue && doc?.fx?.cues.some((cue) => cue.id === selectedCue) ? selectedCue : null;
   const [clipsOpen, setClipsOpen] = useState(false);
+  const [extendOpen, setExtendOpen] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const index = doc ? Math.min(segmentIndex, doc.segments.length - 1) : 0;
   // "Analyse face" finished: pick up the new face track and matte so the preview draws them (the draft is kept).
@@ -559,6 +562,31 @@ export function EditorWorkspace({
                 {t("recovery.browserBackups")}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <a
+                  href={`${endpoint}/media/clean.mp4?download=1`}
+                  download
+                  className="flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="size-4" />
+                  Download clean clip (clean.mp4)
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem asChild>
+                <a
+                  href={`${endpoint}/media/source.mp4?download=1`}
+                  download
+                  className="flex items-center gap-2 cursor-pointer"
+                >
+                  <Film className="size-4" />
+                  Download full YouTube source video
+                </a>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setExtendOpen(true)}>
+                <Maximize2 className="size-4" />
+                Extend context (30s – 10m)
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <p className="px-2 py-1.5 text-xs text-muted-foreground">{t("workspace.draftNote")}</p>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -877,6 +905,16 @@ export function EditorWorkspace({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ExtendContextDialog
+        open={extendOpen}
+        onOpenChange={setExtendOpen}
+        taskId={taskId}
+        clipId={clip.id}
+        clipTitle={clip.hook_title || undefined}
+        duration={clip.duration}
+        startTime={clip.start_time}
+        endTime={clip.end_time}
+      />
     </div>
   );
 }

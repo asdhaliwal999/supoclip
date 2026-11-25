@@ -510,6 +510,15 @@
       "tooLong": "Pilih paling lama {max} menit."
     }
   },
+  "customRange": {
+    "chip": "Rentang waktu",
+    "tooltip": "Klip rentang waktu tertentu",
+    "remove": "Hapus rentang waktu",
+    "endPlaceholder": "Akhir video",
+    "hint": "Hanya bagian ini dari video yang akan diunduh dan diproses.",
+    "fromTime": "Dari {start} sampai akhir",
+    "untilTime": "Dari awal sampai {end}"
+  },
   "tooLongPanel": {
     "title": "Video {runtime} ini melebihi batas {minutes} menit kamu",
     "body": "Pilih bagian sampai {minutes} menit dan kami hanya memotong bagian itu. Hanya bagian itu yang dihitung ke menitmu.",

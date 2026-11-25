@@ -76,7 +76,11 @@ from ..pool_timeout import pool_busy
 from ...workers.progress import ProgressTracker
 from ...config import get_config
 from ...youtube_utils import async_get_youtube_video_info, canonical_youtube_url, has_verified_duration
-from ...youtube_proxy import YouTubeAgeRestrictedError, YouTubeGeoRestrictedError
+from ...youtube_proxy import (
+    YouTubeAgeRestrictedError,
+    YouTubeGeoRestrictedError,
+    YouTubeBotDetectionError,
+)
 from ...stream_source import (
     PREFLIGHT_DEADLINE_SECONDS as STREAM_PREFLIGHT_DEADLINE_SECONDS,
     StreamDurationUnavailableError,
@@ -166,7 +170,7 @@ def _duration_unavailable_error(platform: str) -> HTTPException:
     )
 
 
-async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> Dict[str, Any]:
+async def _preflight_youtube_source(url: str, duration_limit: Optional[int], task_id: Optional[str] = None) -> Dict[str, Any]:
     """Check duration before creating a task or consuming a generation.
 
     ``duration_limit`` None skips the whole-video check (either self-hosted with
@@ -177,12 +181,12 @@ async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> 
     timeout_seconds = get_config().youtube_preflight_timeout_seconds
     try:
         metadata = await asyncio.wait_for(
-            async_get_youtube_video_info(url, deadline=time.monotonic() + timeout_seconds),
+            async_get_youtube_video_info(url, task_id=task_id, deadline=time.monotonic() + timeout_seconds),
             timeout=timeout_seconds,
         )
         if metadata is None:
             raise ValueError("No metadata provider answered")
-        if metadata.get("age_restricted"):
+        if metadata.get("age_restricted") and not task_id:
             raise YouTubeAgeRestrictedError()
         if not has_verified_duration(metadata):
             raise _DurationUnavailable()
@@ -198,11 +202,49 @@ async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> 
             },
         ) from None
     except YouTubeAgeRestrictedError as exc:
+        if task_id:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "YOUTUBE_COOKIES_INVALID",
+                    "reason": "age_restricted",
+                    "message": (
+                        "This video is age-restricted and your custom YouTube cookies were rejected or expired. "
+                        "Please export fresh cookies from an adult-verified YouTube session in the composer toolbar or Settings. No minutes were used."
+                    ),
+                },
+            ) from None
         raise HTTPException(
             status_code=422,
             detail={
                 "code": "YOUTUBE_AGE_RESTRICTED",
-                "message": f"{exc} No minutes were used.",
+                "message": (
+                    "This video is age-restricted. "
+                    "Add your YouTube cookies via the 'Custom Keys & Cookies' button in the composer toolbar or Settings to process this video. No minutes were used."
+                ),
+            },
+        ) from None
+    except YouTubeBotDetectionError as exc:
+        if task_id:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "YOUTUBE_COOKIES_INVALID",
+                    "reason": "bot_detection",
+                    "message": (
+                        "YouTube blocked this request with bot detection and your custom cookies could not authenticate it. "
+                        "Please export fresh YouTube cookies while signed in and try again. No minutes were used."
+                    ),
+                },
+            ) from None
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "YOUTUBE_BOT_DETECTION",
+                "message": (
+                    "YouTube requires sign-in verification (bot detection). "
+                    "Add your YouTube cookies via the 'Custom Keys & Cookies' button in the composer toolbar or Settings to process this video. No minutes were used."
+                ),
             },
         ) from None
     except TimeoutError:
@@ -220,7 +262,55 @@ async def _preflight_youtube_source(url: str, duration_limit: Optional[int]) -> 
                 ),
             },
         ) from None
-    except Exception:
+    except Exception as exc:
+        logger.warning("YouTube metadata preflight failed for %s: %s", url, exc, exc_info=True)
+        err_msg = str(exc).lower()
+        if "confirm your age" in err_msg or "age-restricted" in err_msg:
+            if task_id:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "YOUTUBE_COOKIES_INVALID",
+                        "reason": "age_restricted",
+                        "message": (
+                            "This video is age-restricted and your custom YouTube cookies were rejected or expired. "
+                            "Please export fresh cookies from an adult-verified YouTube session in the composer toolbar or Settings. No minutes were used."
+                        ),
+                    },
+                ) from None
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "YOUTUBE_AGE_RESTRICTED",
+                    "message": (
+                        "This video is age-restricted. "
+                        "Add your YouTube cookies via the 'Custom Keys & Cookies' button in the composer toolbar or Settings to process this video. No minutes were used."
+                    ),
+                },
+            ) from None
+        if "sign in to confirm you're not a bot" in err_msg or "bot" in err_msg:
+            if task_id:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "YOUTUBE_COOKIES_INVALID",
+                        "reason": "bot_detection",
+                        "message": (
+                            "YouTube blocked this request with bot detection and your custom cookies could not authenticate it. "
+                            "Please export fresh YouTube cookies while signed in and try again. No minutes were used."
+                        ),
+                    },
+                ) from None
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "YOUTUBE_BOT_DETECTION",
+                    "message": (
+                        "YouTube requires sign-in verification (bot detection). "
+                        "Add your YouTube cookies via the 'Custom Keys & Cookies' button in the composer toolbar or in Settings to process this video. No minutes were used."
+                    ),
+                },
+            ) from None
         raise HTTPException(
             status_code=503,
             detail={
@@ -916,6 +1006,17 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                     duplicate_source_response(str(existing.id), existing.job_id),
                 )
 
+    user_credentials = data.get("user_credentials") or {}
+    youtube_cookies = (
+        user_credentials.get("youtube_cookies")
+        or data.get("youtube_cookies")
+    )
+    preflight_cookie_id = None
+    if isinstance(youtube_cookies, str) and youtube_cookies.strip():
+        from ...youtube_proxy import save_task_cookies
+        preflight_cookie_id = f"preflight_{secrets.token_hex(8)}"
+        save_task_cookies(preflight_cookie_id, youtube_cookies)
+
     try:
         billing_service = BillingService(db)
         if preview:
@@ -956,7 +1057,7 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
         # With a picked part the whole video may be longer than the plan allows.
         whole_video_limit = None if requested_range is not None else duration_limit
         if source_type == "youtube":
-            metadata = await _preflight_youtube_source(raw_source["url"], whole_video_limit)
+            metadata = await _preflight_youtube_source(raw_source["url"], whole_video_limit, task_id=preflight_cookie_id)
             source_title = source_title or metadata.get("title") or "YouTube Video"
             duration_seconds = float(metadata["duration"])
         elif source_type in {"twitch", "kick"}:
@@ -1048,6 +1149,9 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
                             "clip_length": clip_length,
                         }} if source_key else {}),
                     )
+                    if isinstance(youtube_cookies, str) and youtube_cookies.strip():
+                        from ...youtube_proxy import save_task_cookies
+                        save_task_cookies(task_id, youtube_cookies)
                 except TaskIdempotencyReplay:
                     # A concurrent request with this key committed its task first
                     # (self-hosted creates aren't serialized). Ours rolled back.
@@ -1161,6 +1265,10 @@ async def _create_task(request: Request, db: AsyncSession, attempt: SourceAttemp
     except Exception as e:
         logger.error(f"Error creating task: {e}")
         raise HTTPException(status_code=500, detail=f"Error creating task: {str(e)}")
+    finally:
+        if preflight_cookie_id:
+            from ...youtube_proxy import cleanup_task_cookies
+            cleanup_task_cookies(preflight_cookie_id)
 
 
 @router.get("/billing/summary")
@@ -1746,6 +1854,28 @@ async def split_clip(
     except Exception as e:
         logger.error(f"Error splitting clip: {e}")
         raise HTTPException(status_code=500, detail=f"Error splitting clip: {str(e)}")
+
+
+@router.post("/{task_id}/clips/{clip_id}/expand", status_code=201)
+async def expand_clip(
+    task_id: str, clip_id: str, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Create a new clip copying this one but expanded by ±N minutes (default 5m before and after) for editing context."""
+    try:
+        payload = await _read_json_object(request)
+        before_sec = float(payload.get("before_seconds", 300))
+        after_sec = float(payload.get("after_seconds", 300))
+        task_service = TaskService(db)
+        await _require_task_owner(request, task_service, db, task_id)
+        result = await task_service.extend_clip_context(task_id, clip_id, before_sec, after_sec)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error expanding clip context: {e}")
+        raise HTTPException(status_code=500, detail=f"Error expanding clip context: {str(e)}")
 
 
 @router.post("/{task_id}/clips/merge")

@@ -416,6 +416,7 @@ def apply_editor_layout(source: Path, layout: dict, destination: Path | None = N
             layout["output_format"],
             speaker_plan=layout.get("speaker_plan"),
             vertical_plan=layout.get("vertical_plan"),
+            preset="veryfast",
         )
         if not ok or not dest.is_file() or dest.stat().st_size == 0:
             return False
@@ -506,7 +507,7 @@ def bake_editor_layout(
         for key in ("segments", "source_size", "caption_band"):
             if layout.get(key):
                 report[key] = layout[key]
-    if preserve_content and layout["kind"] not in PRESERVED_LAYOUT_KINDS:
+    if preserve_content:
         destination = clean.with_name("layout.mp4")
         if apply_editor_layout(clean, layout, destination):
             atomic_json(clean.with_name("layout.json"), {"landscapeRecommended": bool(layout.get("landscape_recommended"))})
@@ -647,7 +648,7 @@ def upgrade_document(
         captions.setdefault("template", template_id)
         captions.setdefault("karaoke", template.get("animation") == "karaoke")
         captions.setdefault("uppercase", bool(template.get("uppercase")))
-    return {
+    res = {
         **document,
         "captions": captions,
         "hookTitle": document.get("hookTitle", (burned_hook_title(clip) or "")[:200]),
@@ -659,6 +660,13 @@ def upgrade_document(
             else [],
         ),
     }
+    if res.get("words"):
+        from ..media.hinglish import transliterate_words
+        res["words"] = transliterate_words(res["words"])
+    if res.get("hookTitle"):
+        from ..media.hinglish import devanagari_to_hinglish
+        res["hookTitle"] = devanagari_to_hinglish(res["hookTitle"])
+    return res
 
 
 def caption_looks(include_fx: bool = False, keep: tuple[str, ...] = ()) -> dict:
@@ -909,7 +917,7 @@ def prepared_too_short(actual: float, expected: float) -> bool:
     return expected > 0 and actual < expected - max(0.5, 0.03 * expected)
 
 
-EDITOR_MEDIA_NAMES = ("clean.mp4", "layout.mp4", "layout.json", "thumbnails.jpg", ".media-version")
+EDITOR_MEDIA_NAMES = ("clean.mp4", "layout.mp4", "layout.json", "thumbnails.jpg", "source.mp4", ".media-version")
 
 
 def write_media_version(directory: Path, version: str) -> None:
@@ -993,6 +1001,15 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
             for name in EDITOR_MEDIA_NAMES:
                 (directory / name).unlink(missing_ok=True)
             clean = directory / "clean.mp4"
+            if source and source.exists():
+                try:
+                    import os
+                    os.link(source, directory / "source.mp4")
+                except Exception:
+                    try:
+                        shutil.copyfile(source, directory / "source.mp4")
+                    except Exception:
+                        pass
             metadata_path = MediaStorage().local_path(clip["file_path"], metadata_only=True)
             source_offsets = load_clip_output_offsets(metadata_path, ranges)
             has_offsets = clip_source_map_path(metadata_path).exists() and "output_offsets" in json.loads(clip_source_map_path(metadata_path).read_text())
@@ -1054,9 +1071,14 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                 # A picked part's timings live in the task's checkpoint, not beside the source.
                 transcript = transcript_on_media(part_words, source)
             timed = get_words_for_keep_ranges(transcript, local_ranges, source_offsets) if transcript else []
+            from ..media.hinglish import devanagari_to_hinglish
+            clip_text = devanagari_to_hinglish(clip.get("text") or "")
             words = _caption_words_with_timings(
-                caption_tokens(clip.get("text") or "", timed), timed, metadata["duration"]
+                caption_tokens(clip_text, timed), timed, metadata["duration"]
             )
+            for w in words:
+                if any('\u0900' <= c <= '\u097f' for c in str(w.get("text", ""))):
+                    w["text"] = devanagari_to_hinglish(w["text"])
             duration = metadata["duration"]
             emphasis = generated_emphasis(words, task, (fx_sidecar or {}).get("plan"))
             original_format = output_format == "original"
@@ -1087,7 +1109,7 @@ async def prepare_editor(ctx, task_id: str, clip_id: str, filename: str):
                         "segments": [{"id": "original", "start": 0, "end": duration}],
                         "framing": {"aspect": "original" if original_format else "vertical", "fit": "auto" if metadata.get("hasLayout") else "cover"},
                         "captions": initial_captions,
-                        "hookTitle": (burned_hook_title(clip) or "")[:200],
+                        "hookTitle": devanagari_to_hinglish(burned_hook_title(clip) or "")[:200],
                         "broll": editor_broll_from_placements(broll_placements, duration),
                         "words": [
                             {

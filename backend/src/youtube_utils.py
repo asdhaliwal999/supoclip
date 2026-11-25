@@ -32,12 +32,18 @@ from .youtube_proxy import (
     extract_video_info,
     YouTubeDownloadError,
     YouTubeGeoRestrictedError,
+    YouTubeAgeRestrictedError,
+    YouTubeBotDetectionError,
     is_geo_restricted_error,
+    is_age_restricted_error,
+    is_bot_detection_error,
     log_youtube_attempt,
     proxy_configured,
     public_download_error,
     redact_secrets,
     video_format_selector,
+    get_cookie_file_path,
+    get_js_runtimes_opts,
 )
 from .rapidapi_youtube_downloader import RapidAPIDownloadError, download_video_via_rapidapi
 
@@ -62,6 +68,7 @@ class YouTubeDownloader:
         self,
         video_id: str,
         max_height: Optional[int] = None,
+        task_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Get optimal yt-dlp options for high-quality downloads.
 
@@ -107,6 +114,14 @@ class YouTubeDownloader:
             "age_limit": None,
         }
 
+        js_runtimes = get_js_runtimes_opts()
+        if js_runtimes:
+            opts["js_runtimes"] = js_runtimes
+
+        cookie_file = get_cookie_file_path(task_id)
+        if cookie_file:
+            opts["cookiefile"] = cookie_file
+
         return opts
 
 
@@ -120,6 +135,7 @@ def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
         # which has no duration and can take minutes to walk.
         "noplaylist": True,
         "socket_timeout": 30,
+        "ignore_no_formats_error": True,
         "http_headers": {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -128,6 +144,13 @@ def _build_info_options(task_id: Optional[str] = None) -> Dict[str, Any]:
         },
         "nocheckcertificate": True,
     }
+    js_runtimes = get_js_runtimes_opts()
+    if js_runtimes:
+        ydl_opts["js_runtimes"] = js_runtimes
+    cookie_file = get_cookie_file_path(task_id)
+    if cookie_file:
+        ydl_opts["cookiefile"] = cookie_file
+
     if proxy_configured():
         # Metadata must leave through the same proxy as the media, or YouTube
         # bot-checks the server IP before a download starts. No player client
@@ -326,20 +349,55 @@ def _fetch_video_info_with_ytdlp(
     if not video_id:
         raise ValueError(f"Invalid YouTube URL: {url}")
 
+    def _is_corrupt_cookie_error(exc: Exception) -> bool:
+        if is_age_restricted_error(exc) or is_bot_detection_error(exc) or is_geo_restricted_error(exc):
+            return False
+        msg = str(exc).lower()
+        return any(marker in msg for marker in (
+            "loaderror",
+            "does not look like a netscape",
+            "cookie file",
+            "corrupted cookie",
+            "invalid cookie format",
+            "could not parse cookie",
+        ))
+
     if proxy_configured():
         # Duration preflight must recover regions too, including self-hosted
         # deployments without the independent YouTube Data API configured.
-        info = extract_video_info_with_proxy(
-            url, video_id, task_id=task_id, budget=budget, deadline=deadline,
-        )
+        try:
+            info = extract_video_info_with_proxy(
+                url, video_id, task_id=task_id, budget=budget, deadline=deadline,
+            )
+        except Exception as exc:
+            if task_id and _is_corrupt_cookie_error(exc):
+                logger.warning("Proxy metadata failed with corrupt cookies (%s); retrying without: %s", task_id, exc)
+                info = extract_video_info_with_proxy(
+                    url, video_id, task_id=None, budget=budget, deadline=deadline,
+                )
+            else:
+                raise
     else:
-        ydl_opts = _build_info_options(task_id)
-        if deadline is not None:
-            ydl_opts["_youtube_deadline"] = deadline
-            info = extract_video_info(url, ydl_opts)
-        else:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=False)
+        try:
+            ydl_opts = _build_info_options(task_id)
+            if deadline is not None:
+                ydl_opts["_youtube_deadline"] = deadline
+                info = extract_video_info(url, ydl_opts)
+            else:
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+        except Exception as exc:
+            if task_id and _is_corrupt_cookie_error(exc):
+                logger.warning("Metadata fetch failed with corrupt cookies (%s); retrying without: %s", task_id, exc)
+                ydl_opts = _build_info_options(None)
+                if deadline is not None:
+                    ydl_opts["_youtube_deadline"] = deadline
+                    info = extract_video_info(url, ydl_opts)
+                else:
+                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                        info = ydl.extract_info(url, download=False)
+            else:
+                raise
 
     return {
         "id": info.get("id"),
@@ -470,6 +528,8 @@ def get_youtube_video_info(
     providers = [primary_provider, secondary_provider]
     last_error: Optional[Exception] = None
     geo_error: Optional[Exception] = None
+    age_error: Optional[Exception] = None
+    bot_error: Optional[Exception] = None
     # A result without a usable length. The other provider gets one try
     # (same deadline) before this is returned and the caller fails closed.
     incomplete: Optional[Dict[str, Any]] = None
@@ -523,6 +583,10 @@ def get_youtube_video_info(
             last_error = exc
             if is_geo_restricted_error(exc):
                 geo_error = exc
+            if is_age_restricted_error(exc):
+                age_error = exc
+            if is_bot_detection_error(exc):
+                bot_error = exc
             if index == 0:
                 logger.warning(
                     "Primary YouTube metadata provider %s failed for %s: %s. Trying %s.",
@@ -539,7 +603,7 @@ def get_youtube_video_info(
                     exc,
                 )
 
-    if incomplete is not None and geo_error is None:
+    if incomplete is not None and geo_error is None and age_error is None and bot_error is None:
         return incomplete
     if last_error:
         logger.warning("YouTube video info fetch failed for %s: %s", video_id, last_error)
@@ -549,6 +613,10 @@ def get_youtube_video_info(
         raise TimeoutError("YouTube metadata deadline exceeded") from last_error
     if geo_error is not None:
         raise YouTubeGeoRestrictedError() from geo_error
+    if age_error is not None:
+        raise YouTubeAgeRestrictedError(str(age_error)) from age_error
+    if bot_error is not None:
+        raise YouTubeBotDetectionError(str(bot_error)) from bot_error
     return None
 
 
@@ -649,7 +717,7 @@ def _download_youtube_video_with_ytdlp(
             logger.info("Download attempt %s/%s", attempt + 1, max_retries)
 
             ydl_opts = downloader.get_optimal_download_options(
-                video_id, int(quality) if quality else None
+                video_id, int(quality) if quality else None, task_id=task_id
             )
 
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:

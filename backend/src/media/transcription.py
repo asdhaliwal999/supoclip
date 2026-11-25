@@ -966,7 +966,10 @@ def cache_transcript_data(video_path: Path, transcript) -> None:
         "language_code": language_code if isinstance(language_code, str) else None,
     }
 
-    with open(cache_path, "w") as f:
+    from .hinglish import transliterate_transcript_data
+    cache_data = transliterate_transcript_data(cache_data)
+
+    with open(cache_path, "w", encoding="utf-8") as f:
         json.dump(cache_data, f)
 
     logger.info(f"Cached {len(words_data)} words to {cache_path}")
@@ -1083,13 +1086,14 @@ def load_cached_transcript_data(video_path: Path) -> Optional[Dict]:
         return None
 
     try:
-        with open(cache_path, "r") as f:
+        with open(cache_path, "r", encoding="utf-8") as f:
             payload = json.load(f)
             if "version" not in payload:
                 payload["version"] = TRANSCRIPT_CACHE_SCHEMA_VERSION
                 payload.setdefault("utterances", [])
             _apply_word_fixes(cache_path, payload)
-            return payload
+            from .hinglish import transliterate_transcript_data
+            return transliterate_transcript_data(payload)
     except Exception as e:
         logger.warning(f"Failed to load transcript cache: {e}")
         return None

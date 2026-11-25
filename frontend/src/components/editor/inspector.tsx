@@ -774,6 +774,11 @@ export function Inspector({
                     {t("framing.contain")}
                   </ToggleGroupItem>
                 </ToggleGroup>
+                {doc.framing.fit === "auto" && asset.hasLayout && (
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    Using baked auto layout. Select <strong>Fill</strong> to crop &amp; pan freely, or change Aspect to <strong>Original</strong> for widescreen without layout.
+                  </p>
+                )}
               </Field>
             </Section>
             <Section title={t("framing.position")}>

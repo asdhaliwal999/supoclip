@@ -4,7 +4,7 @@ import { createProxyResponse, fetchBackend } from "@/server/backend-api";
 import { getServerSession } from "@/server/session";
 
 /** Editor media served from this origin (canvas pixels must stay readable). */
-const EDITOR_MEDIA = ["clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4"];
+const EDITOR_MEDIA = ["clean.mp4", "layout.mp4", "thumbnails.jpg", "matte.mp4", "source.mp4"];
 
 async function proxyTaskRequest(
   request: Request,

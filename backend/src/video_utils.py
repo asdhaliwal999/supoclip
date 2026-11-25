@@ -360,7 +360,6 @@ def create_optimized_clip(
             and keep_original
             and len(effective_keep_ranges) == 1
             and (output_offsets is None or len(output_offsets) == 1)
-            and extend_to_sentence
             and source_within_output_limits(video_path)
         ):
             fast_path_start, fast_path_end = effective_keep_ranges[0]

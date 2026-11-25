@@ -468,12 +468,24 @@ _transcript_agent_signature: Optional[tuple[str | None, ...]] = None
 SUPPORTED_LLM_PROVIDERS = {"google", "google-gla", "openai", "openrouter", "anthropic", "ollama"}
 
 
+_MODEL_ALIASES: dict[str, str] = {
+    "gemini-2.5-flash": "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite": "gemini-3-flash-preview",
+    "gemini-2.0-flash": "gemini-3-flash-preview",
+    "gemini-1.5-flash": "gemini-3-flash-preview",
+}
+
+
 def _split_llm_name(model_name: str) -> tuple[str, str | None]:
     if ":" not in model_name:
         return model_name.strip().lower(), None
 
     provider, provider_model_name = model_name.split(":", 1)
-    return provider.strip().lower(), provider_model_name.strip() or None
+    provider = provider.strip().lower()
+    model = provider_model_name.strip() or None
+    if provider in {"google", "google-gla"} and model in _MODEL_ALIASES:
+        model = _MODEL_ALIASES[model]
+    return provider, model
 
 
 def _get_missing_llm_key_error(model_name: str, runtime_config: Config) -> Optional[str]:
@@ -542,6 +554,7 @@ def _build_transcript_model(
 ) -> Model | str:
     model_name = model_name or runtime_config.llm
     provider, provider_model_name = _split_llm_name(model_name)
+    resolved_model_name = f"{provider}:{provider_model_name}" if provider_model_name else model_name
     if provider == "anthropic" and _uses_native_output(model_name):
         # The installed SDK predates Sonnet 5.5 and Haiku 5.5. Sonnet 5.5 rejects
         # forced tool calls; both need native structured output.
@@ -575,7 +588,7 @@ def _build_transcript_model(
             },
         )
     if provider != "ollama":
-        return model_name
+        return resolved_model_name
 
     if not provider_model_name:
         raise RuntimeError(
@@ -1987,6 +2000,57 @@ def _validate_segments(
     return validated_segments
 
 
+PROMOTIONAL_KEYWORDS = (
+    "sponsor", "sponsored", "promo code", "discount code", "coupon code",
+    "use code", "check out", "link in description", "link in the description",
+    "link below", "patreon", "merch", "partnership", "partnered with",
+    "brought to you by", "thanks to our sponsor", "affiliate", "store",
+)
+
+
+def is_promotional_query(instructions: Optional[str]) -> bool:
+    """Check if creator instructions are seeking promotional or sponsored segments."""
+    if not instructions:
+        return False
+    lower = instructions.lower()
+    return any(
+        k in lower
+        for k in ["promo", "sponsor", "discount", "product", "deal", "affiliate", "merch", "partnership", "ad", "commercial"]
+    )
+
+
+COMMON_QUERY_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "they", "them", "about",
+    "where", "talk", "part", "parts", "look", "find", "clip", "clips", "video",
+    "segment", "segments", "moment", "moments", "show", "give", "tell", "some",
+    "what", "when", "into", "just", "like", "want", "need", "best", "only",
+})
+
+
+def filter_windows_for_promotional(
+    windows: List[Dict[str, Any]],
+    instructions: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Pre-filter transcript windows for promotional / sponsored content or specific product names."""
+    keywords = list(PROMOTIONAL_KEYWORDS)
+    if instructions:
+        # Include product/brand words mentioned in instructions (excluding common query stopwords)
+        for word in re.findall(r"\b[A-Za-z0-9_-]{3,}\b", instructions):
+            w = word.lower()
+            if w not in COMMON_QUERY_STOPWORDS:
+                keywords.append(w)
+
+    patterns = [re.compile(rf"\b{re.escape(k)}\b", re.IGNORECASE) for k in keywords]
+
+    matching = []
+    for w in windows:
+        text = w.get("transcript", "")
+        if any(p.search(text) for p in patterns):
+            matching.append(w)
+
+    return matching if matching else windows
+
+
 def _merge_key_topics(analyses: List[TranscriptAnalysis], limit: int = 12) -> List[str]:
     topics: List[str] = []
     seen: set[str] = set()
@@ -2008,6 +2072,7 @@ async def get_most_relevant_parts_by_transcript(
     *,
     instructions: str | None = None,
     source_duration: float | None = None,
+    custom_gemini_api_key: str | None = None,
 ) -> TranscriptAnalysis:
     """Get the most relevant parts of a transcript with virality scoring.
 
@@ -2022,12 +2087,26 @@ async def get_most_relevant_parts_by_transcript(
         f"Starting AI analysis of transcript ({len(transcript)} chars)"
     )
 
+    orig_google_key = os.environ.get("GOOGLE_API_KEY")
+    if custom_gemini_api_key:
+        os.environ["GOOGLE_API_KEY"] = custom_gemini_api_key
+
     try:
         agent = get_transcript_agent(clip_length)
         transcript_lines = _parse_transcript_lines(transcript)
         transcript_spans = _parse_transcript_spans(transcript)
         windows = split_transcript_into_windows(transcript)
         short_speech_bounds = short_source_speech_bounds(transcript, source_duration, clip_length)
+
+        if len(windows) > 1 and is_promotional_query(instructions):
+            filtered = filter_windows_for_promotional(windows, instructions=instructions)
+            if filtered:
+                logger.info(
+                    "Narrowed transcript windows from %d to %d for promotional query",
+                    len(windows),
+                    len(filtered),
+                )
+                windows = filtered
 
         if len(windows) == 1:
             prompt = build_transcript_analysis_prompt(
@@ -2111,6 +2190,12 @@ async def get_most_relevant_parts_by_transcript(
     except Exception as e:
         logger.error(f"Error in transcript analysis: {e}")
         raise RuntimeError(f"Transcript analysis failed: {str(e)}") from e
+    finally:
+        if custom_gemini_api_key:
+            if orig_google_key is not None:
+                os.environ["GOOGLE_API_KEY"] = orig_google_key
+            else:
+                os.environ.pop("GOOGLE_API_KEY", None)
 
 
 def get_most_relevant_parts_sync(transcript: str) -> TranscriptAnalysis:

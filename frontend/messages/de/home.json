@@ -510,6 +510,15 @@
       "tooLong": "Wähle höchstens {max} Minuten."
     }
   },
+  "customRange": {
+    "chip": "Zeitbereich",
+    "tooltip": "Bestimmten Zeitbereich schneiden",
+    "remove": "Zeitbereich entfernen",
+    "endPlaceholder": "Videoende",
+    "hint": "Nur dieser Teil des Videos wird heruntergeladen und verarbeitet.",
+    "fromTime": "Von {start} bis zum Ende",
+    "untilTime": "Vom Start bis {end}"
+  },
   "tooLongPanel": {
     "title": "Dieses {runtime}-Video ist länger als dein Limit von {minutes} Minuten",
     "body": "Wähl einen Teil bis {minutes} Minuten, dann clippen wir nur den. Nur dieser Teil zählt für deine Minuten.",

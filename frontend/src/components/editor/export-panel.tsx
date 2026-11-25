@@ -56,6 +56,8 @@ export interface ClipSummary {
   part_number?: number | null;
   workflow_role?: string | null;
   workflow_meta?: WorkflowMeta;
+  start_time?: string;
+  end_time?: string;
 }
 /** The draft adds sound of its own (sound effects, bleeps or music) on top of the voice. */
 export function hasEditAudio(doc: EditDocument): boolean {
@@ -410,6 +412,34 @@ export function ExportPanel({
             </Button>
           </div>
         )}
+        <div className="rounded-lg border bg-muted/20 p-3 space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">Download Clean Clip (clean.mp4)</p>
+              <p className="text-xs text-muted-foreground">Original 16:9 uncropped clip without layout, blur bars, or burned captions.</p>
+            </div>
+            <Button size="sm" variant="outline" asChild>
+              <a href={`${endpoint}/media/clean.mp4?download=1`} download>
+                <Download className="mr-1.5 size-3.5" />
+                clean.mp4
+              </a>
+            </Button>
+          </div>
+        </div>
+        <div className="rounded-lg border bg-muted/20 p-3 space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">Download Full YouTube Source Video</p>
+              <p className="text-xs text-muted-foreground">The complete downloaded YouTube source video file.</p>
+            </div>
+            <Button size="sm" variant="outline" asChild>
+              <a href={`${endpoint}/media/source.mp4?download=1`} download>
+                <Download className="mr-1.5 size-3.5" />
+                source.mp4
+              </a>
+            </Button>
+          </div>
+        </div>
         {jobs.length > 0 && (
           <div className="space-y-2 border-t pt-4">
             <h3 className="text-sm font-semibold">{t("export.queue")}</h3>

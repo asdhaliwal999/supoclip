@@ -4,14 +4,16 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
-  Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, MessageSquare,
+  Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, Maximize2, MessageSquare,
   Play, Scissors, Share2, Star, Trash2, TrendingUp,
 } from "lucide-react";
+import { toast } from "sonner";
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
 import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { ExtendContextDialog } from "@/components/extend-context-dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getClipUrl } from "@/lib/clip-actions";
 import { formatClipDuration } from "@/lib/generations";
@@ -195,6 +197,7 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
   children?: React.ReactNode;
 }) {
   const t = useTranslations("task");
+  const [extendOpen, setExtendOpen] = useState(false);
   const moments = clip ? sourceMoments(clip) : null;
   const meta = clip?.workflow_meta;
   useEffect(() => {
@@ -292,9 +295,18 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                   {busy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{t("download")}
                 </Button>
                 {editable && (
-                  <Button size="sm" variant="outline" asChild>
-                    <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
-                  </Button>
+                  <>
+                    <Button size="sm" variant="outline" asChild>
+                      <Link href={`/tasks/${taskId}/edit?clip=${clip.id}`}><Scissors className="size-4" />{t("openInEditor")}</Link>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setExtendOpen(true)}
+                    >
+                      <Maximize2 className="size-4" />Extend context
+                    </Button>
+                  </>
                 )}
                 {actions}
                 {onDelete && (
@@ -307,6 +319,17 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
           </>
         )}
       </DialogContent>
+      {clip && (
+        <ExtendContextDialog
+          open={extendOpen}
+          onOpenChange={setExtendOpen}
+          taskId={taskId}
+          clipId={clip.id}
+          clipTitle={clipTitle(clip, t)}
+          startTime={clip.start_time}
+          endTime={clip.end_time}
+        />
+      )}
     </Dialog>
   );
 }

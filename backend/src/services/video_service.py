@@ -38,6 +38,8 @@ from ..youtube_proxy import (
     PartialDownloadUnavailable,
     YouTubeAgeRestrictedError,
     YouTubeGeoRestrictedError,
+    audio_first_configured,
+    get_cookie_file_path,
     proxy_configured,
     public_download_error,
 )
@@ -87,6 +89,12 @@ from ..edit_fx.resolver import ResolveInput, resolve
 from ..edit_fx.rng import plan_seed
 from ..edit_fx.settings import read_edit_style
 from ..media.common import hook_title_window
+from ..media.crowd_signals import (
+    fetch_youtube_comments,
+    extract_comment_highlights,
+    fetch_youtube_live_chat,
+    analyze_chat_replay_spikes,
+)
 from ..media.fx_chain import FxRenderInput
 from ..broll import BRollSession, broll_configured, broll_overlays_for, plan_clip_broll
 from ..clip_source_map import (
@@ -1378,6 +1386,7 @@ class VideoService:
         instructions: Optional[str] = None,
         *,
         source_duration: Optional[float] = None,
+        gemini_api_key: Optional[str] = None,
     ) -> Any:
         """
         Analyze transcript with AI to find relevant segments.
@@ -1394,6 +1403,7 @@ class VideoService:
             include_reserve=True,
             source_duration=source_duration,
             **({"instructions": instructions} if instructions else {}),
+            **({"custom_gemini_api_key": gemini_api_key} if gemini_api_key else {}),
         )
         logger.info(
             f"AI analysis complete: {len(relevant_parts.most_relevant_segments)} segments found"
@@ -1938,6 +1948,12 @@ class VideoService:
         save_checkpoint: Callable[[Dict[str, Any]], Awaitable[None]],
         instructions: Optional[str] = None,
         max_clips: Optional[int] = None,
+        gemini_api_key: Optional[str] = None,
+        url: Optional[str] = None,
+        task_id: Optional[str] = None,
+        analyze_transcript: bool = True,
+        analyze_comments: bool = False,
+        analyze_chat: bool = False,
     ) -> tuple[Any, List[Dict[str, Any]], int, bool]:
         """Pick standalone highlights: (analysis, ranked segments with reserve, clip limit, final plan).
 
@@ -1954,9 +1970,9 @@ class VideoService:
             )
 
         relevant_parts = None
-        if checkpoint.get("analysis"):
+        if analyze_transcript and checkpoint.get("analysis"):
             cached_analysis_json = json.dumps(checkpoint["analysis"])
-        if cached_analysis_json:
+        if analyze_transcript and cached_analysis_json:
             try:
                 cached_analysis = json.loads(cached_analysis_json)
                 segments = cached_analysis.get("most_relevant_segments", [])
@@ -1994,7 +2010,7 @@ class VideoService:
             except Exception:
                 relevant_parts = None
 
-        if relevant_parts is None:
+        if analyze_transcript and relevant_parts is None:
             try:
                 clip_signals = await run_in_thread(
                     build_clip_signal_summary,
@@ -2011,22 +2027,24 @@ class VideoService:
                 clip_length=clip_length,
                 source_duration=file_duration,
                 **({"instructions": instructions} if instructions else {}),
+                **({"gemini_api_key": gemini_api_key} if gemini_api_key else {}),
             )
 
-        await save_checkpoint({"analysis": {
-            "summary": relevant_parts.summary,
-            "key_topics": relevant_parts.key_topics,
-            "most_relevant_segments": [
-                segment if isinstance(segment, dict) else segment.model_dump()
-                for segment in relevant_parts.most_relevant_segments
-            ],
-        }})
+        if relevant_parts is not None:
+            await save_checkpoint({"analysis": {
+                "summary": relevant_parts.summary,
+                "key_topics": relevant_parts.key_topics,
+                "most_relevant_segments": [
+                    segment if isinstance(segment, dict) else segment.model_dump()
+                    for segment in relevant_parts.most_relevant_segments
+                ],
+            }})
 
         # Step 4: Create clips
         if should_cancel and await should_cancel():
             raise Exception("Task cancelled")
 
-        raw_segments = relevant_parts.most_relevant_segments
+        raw_segments = relevant_parts.most_relevant_segments if relevant_parts else []
         prepared_segments = checkpoint.get("segments") or checkpoint.get("candidates")
         final_plan = bool(checkpoint.get("segments"))
         segments_json: List[Dict[str, Any]] = list(prepared_segments or [])
@@ -2093,12 +2111,143 @@ class VideoService:
             # Never fail the task over an edge: the rule-based sentence edges stand.
             logger.exception("Edge review failed; keeping the resolved edges")
 
+        crowd_segments: List[Dict[str, Any]] = []
+        if not prepared_segments and url and (analyze_comments or analyze_chat):
+            target_dur = float(
+                runtime_config.clip_duration
+                if clip_length == "auto"
+                else clip_duration(clip_length).ideal_minimum
+            )
+
+            if analyze_comments:
+                try:
+                    if progress_callback:
+                        await progress_callback(
+                            52, "Analyzing comments for timestamp highlights...", "processing"
+                        )
+                    comments = await run_in_thread(
+                        fetch_youtube_comments, url, task_id
+                    )
+                    if comments:
+                        c_moments = extract_comment_highlights(
+                            comments, clip_duration_seconds=target_dur
+                        )
+                        for cm in c_moments:
+                            s_sec = float(cm["start_time"])
+                            e_sec = float(cm["end_time"])
+                            sample = cm.get("sample_comment", "")
+                            short_sample = (
+                                (sample[:55] + "...") if len(sample) > 55 else sample
+                            )
+                            crowd_segments.append(
+                                {
+                                    "start_time": seconds_to_mmss(int(round(s_sec))),
+                                    "end_time": seconds_to_mmss(int(round(e_sec))),
+                                    "relevance_score": cm.get("relevance_score", 0.9),
+                                    "reasoning": f"Viewer comment timestamp highlight ({cm.get('mentions_count', 1)} mentions, {cm.get('likes', 0)} likes): \"{sample}\"",
+                                    "hook_title": f"💬 Top Comment: {short_sample}" if short_sample else "💬 Top Comment Highlight",
+                                    "virality_score": min(95, max(65, int(cm.get("relevance_score", 0.9) * 100))),
+                                    "hook_score": 88,
+                                    "engagement_score": 92,
+                                    "value_score": 85,
+                                    "shareability_score": 88,
+                                    "detection_source": "comment",
+                                    "workflow_meta": {
+                                        "detection_source": "comment",
+                                        "mentions": cm.get("mentions_count", 1),
+                                        "likes": cm.get("likes", 0),
+                                        "sample_comment": sample,
+                                    },
+                                }
+                            )
+                except Exception as exc:
+                    logger.warning("Could not extract comment highlights: %s", exc)
+
+            if analyze_chat:
+                try:
+                    if progress_callback:
+                        await progress_callback(
+                            54, "Analyzing live chat emoji reactions...", "processing"
+                        )
+                    chat_events = await run_in_thread(
+                        fetch_youtube_live_chat, url, task_id
+                    )
+                    if chat_events:
+                        chat_spikes = analyze_chat_replay_spikes(
+                            chat_events, clip_duration_seconds=target_dur
+                        )
+                        for cs in chat_spikes:
+                            s_sec = float(cs["start_time"])
+                            e_sec = float(cs["end_time"])
+                            mood = cs.get("dominant_mood", "hype")
+                            emojis = cs.get("emojis", [])
+                            emojis_str = " ".join(emojis)
+                            sample_msg = cs.get("sample_message", "")
+                            crowd_segments.append(
+                                {
+                                    "start_time": seconds_to_mmss(int(round(s_sec))),
+                                    "end_time": seconds_to_mmss(int(round(e_sec))),
+                                    "relevance_score": cs.get("relevance_score", 0.9),
+                                    "reasoning": f"Live chat reaction spike ({mood}, {cs.get('chat_count', 0)} msgs): \"{sample_msg}\"",
+                                    "hook_title": f"🔥 Chat ({mood.capitalize()}): {emojis_str}" if emojis_str else f"🔥 Chat {mood.capitalize()} Spike",
+                                    "virality_score": min(95, max(65, int(cs.get("relevance_score", 0.9) * 100))),
+                                    "hook_score": 90,
+                                    "engagement_score": 95,
+                                    "value_score": 85,
+                                    "shareability_score": 90,
+                                    "detection_source": "chat",
+                                    "workflow_meta": {
+                                        "detection_source": "chat",
+                                        "dominant_mood": mood,
+                                        "chat_count": cs.get("chat_count", 0),
+                                        "sample_message": sample_msg,
+                                        "emojis": emojis,
+                                    },
+                                }
+                            )
+                except Exception as exc:
+                    logger.warning("Could not analyze live chat replay: %s", exc)
+
+            for seg in crowd_segments:
+                seg["text"] = VideoService._ground_segment_text(
+                    seg, transcript_data
+                )
+
+            if crowd_segments:
+                deduped = []
+                for s in segments_json:
+                    try:
+                        s_start = parse_timestamp_to_seconds(str(s.get("start_time", 0)))
+                        s_end = parse_timestamp_to_seconds(str(s.get("end_time", 0)))
+                    except Exception:
+                        deduped.append(s)
+                        continue
+                    overlap = False
+                    for c in crowd_segments:
+                        try:
+                            c_start = parse_timestamp_to_seconds(str(c.get("start_time", 0)))
+                            c_end = parse_timestamp_to_seconds(str(c.get("end_time", 0)))
+                            inter = max(0.0, min(s_end, c_end) - max(s_start, c_start))
+                            if inter > 0.5 * min(s_end - s_start, c_end - c_start, 30.0):
+                                overlap = True
+                                break
+                        except Exception:
+                            pass
+                    if not overlap:
+                        deduped.append(s)
+                segments_json = crowd_segments + deduped
+
         clip_limit = max_final_clips_for_duration(file_duration, runtime_config.max_clips)
         if processing_mode == "fast":
             clip_limit = min(clip_limit, runtime_config.fast_mode_max_clips)
         if max_clips is not None:
             # The creator's count replaces the length-based default, up to the server's limit.
             clip_limit = min(max_clips, max(clip_limit, runtime_config.max_clips))
+        if crowd_segments:
+            clip_limit = min(
+                max(clip_limit, len(crowd_segments) + (1 if segments_json else 0)),
+                runtime_config.max_clips,
+            )
         # Retain a bounded reserve until picture checks finish, so a rejected
         # slate can be replaced by the next already-ranked candidate.
         if not prepared_segments:
@@ -2123,6 +2272,14 @@ class VideoService:
                     get_transcript_text_in_range(transcript_data, start, end) or fallback["text"]
                 )
             segments_json = [fallback]
+
+        if relevant_parts is None:
+            class _CrowdAnalysis:
+                summary = "Highlights detected from audience signals (comments & chat replay)"
+                key_topics = ["Audience Highlights"]
+                most_relevant_segments = segments_json
+
+            relevant_parts = _CrowdAnalysis()
 
         return relevant_parts, segments_json, clip_limit, final_plan
 
@@ -2228,7 +2385,7 @@ class VideoService:
                     video_info = None
                     logger.warning("YouTube metadata timed out; trying saved media and download providers")
                 source_duration = None
-                if video_info and video_info.get("age_restricted"):
+                if video_info and video_info.get("age_restricted") and not (task_id and get_cookie_file_path(task_id)):
                     # No download provider can play these without a signed-in
                     # adult account; fail before paying for fallback attempts.
                     raise YouTubeAgeRestrictedError()
@@ -2247,9 +2404,9 @@ class VideoService:
                     await run_in_thread(cached_full_media, video_id, download_quality)
                     if video_id else None
                 )
-                # Audio first only when a proxy is configured and we do not
+                # Audio first when proxy or audio_first is configured and we do not
                 # already have the full source cached. Uploads never reach here.
-                if source_range is not None and proxy_configured(runtime_config) and video_id and not cached_full:
+                if source_range is not None and (proxy_configured(runtime_config) or audio_first_configured(runtime_config)) and video_id and not cached_full:
                     # Only the picked part's audio crosses the proxy. When it
                     # can't be fetched, the full-file chain below is the fallback.
                     try:
@@ -2272,7 +2429,7 @@ class VideoService:
                             skip_proxy=True, progress_callback=progress_callback,
                         )
                         video_path = preserve_geo_restriction(video_path, exc if video_path is None else None)
-                elif proxy_configured(runtime_config) and video_id and not cached_full:
+                elif (proxy_configured(runtime_config) or audio_first_configured(runtime_config)) and video_id and not cached_full:
                     def _resolve_analysis():
                         def _download_full():
                             return resolve_full_youtube_download(
@@ -2402,38 +2559,53 @@ class VideoService:
                     temporary.unlink(missing_ok=True)
             # Database text alone cannot recreate timed captions or cleanup.
             # Repair older caches whose word-timing sidecar was removed.
-            needs_word_timings = (
-                bool(transcript)
-                and getattr(runtime_config, "transcription_provider", "assemblyai") != "youtube_captions"
-                and not (load_cached_transcript_data(video_path) or {}).get("words")
+            analyze_transcript = (
+                workflow_spec.options.analyze_transcript if workflow_spec is not None else True
             )
-            if not transcript or needs_word_timings:
-                transcript = await VideoService.generate_transcript(
-                    video_path,
-                    processing_mode=processing_mode,
-                    # YouTube's own captions cover the whole video, not the part.
-                    source_url=url if source_type == "youtube" and source_range is None else None,
+            analyze_comments = (
+                workflow_spec.options.analyze_comments if workflow_spec is not None else False
+            )
+            analyze_chat = (
+                workflow_spec.options.analyze_chat if workflow_spec is not None else False
+            )
+
+            if analyze_transcript:
+                needs_word_timings = (
+                    bool(transcript)
+                    and getattr(runtime_config, "transcription_provider", "assemblyai") != "youtube_captions"
+                    and not (load_cached_transcript_data(video_path) or {}).get("words")
                 )
-                if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
-                    # Never combine new word timings with an old clip plan.
-                    await save_checkpoint({
-                        "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
-                    })
-                    cached_analysis_json = None
+                if not transcript or needs_word_timings:
+                    transcript = await VideoService.generate_transcript(
+                        video_path,
+                        processing_mode=processing_mode,
+                        # YouTube's own captions cover the whole video, not the part.
+                        source_url=url if source_type == "youtube" and source_range is None else None,
+                    )
+                    if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
+                        # Never combine new word timings with an old clip plan.
+                        await save_checkpoint({
+                            "analysis": None, "candidates": None, "segments": None, "workflow_final": None,
+                        })
+                        cached_analysis_json = None
+            else:
+                logger.info("Skipping full video transcription (analyze_transcript=False)")
+                transcript = ""
 
             # Commit paid work before any subsequent storage, analysis or download
             # can fail. The DB copy also repairs an absent word-timing sidecar.
             await save_checkpoint({
                 "transcript": transcript,
-                "transcript_data": await run_in_thread(load_cached_transcript_data, video_path),
+                "transcript_data": await run_in_thread(load_cached_transcript_data, video_path) if analyze_transcript else None,
             })
 
             # Preserve paid word timings before any analysis/cancellation path.
-            try:
-                await run_in_thread(MediaStorage().save_source_metadata, video_path)
-            except Exception:
-                logger.warning("Source word timings retained locally for upload retry")
-            await run_in_thread(persist_cache_sidecar, video_path)
+            if analyze_transcript:
+                try:
+                    await run_in_thread(MediaStorage().save_source_metadata, video_path)
+                except Exception:
+                    logger.warning("Source word timings retained locally for upload retry")
+                await run_in_thread(persist_cache_sidecar, video_path)
 
             workflow = workflow_spec.workflow if workflow_spec is not None else "highlights"
             workflow_result: Optional[WorkflowResult] = None
@@ -2442,6 +2614,7 @@ class VideoService:
             if workflow == "highlights":
                 instructions = workflow_spec.options.instructions if workflow_spec is not None else ""
                 requested_clips = workflow_spec.setting("max_clips") if workflow_spec is not None else None
+                user_gemini_key = workflow_spec.options.gemini_api_key if workflow_spec is not None else None
                 relevant_parts, segments_json, clip_limit, final_plan = await VideoService._select_highlight_segments(
                     video_path=video_path,
                     transcript=transcript,
@@ -2455,8 +2628,14 @@ class VideoService:
                     runtime_config=runtime_config,
                     checkpoint=checkpoint,
                     save_checkpoint=save_checkpoint,
+                    url=url,
+                    task_id=task_id,
+                    analyze_transcript=analyze_transcript,
+                    analyze_comments=analyze_comments,
+                    analyze_chat=analyze_chat,
                     **({"instructions": instructions} if instructions else {}),
                     **({"max_clips": requested_clips} if requested_clips is not None else {}),
+                    **({"gemini_api_key": user_gemini_key} if user_gemini_key else {}),
                 )
             else:
                 if should_cancel and await should_cancel():

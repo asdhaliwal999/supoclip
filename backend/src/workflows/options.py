@@ -147,6 +147,30 @@ def parse_workflow_request(data: dict, clip_length: str) -> WorkflowSpec:
             "INSTRUCTIONS_TOO_LONG", "Keep instructions under 500 characters."
         )
 
+    user_credentials = data.get("user_credentials") or {}
+    gemini_api_key = (
+        user_credentials.get("gemini_api_key")
+        or raw_options.get("gemini_api_key")
+        or data.get("gemini_api_key")
+    )
+    normalized_gemini_key = gemini_api_key.strip() if isinstance(gemini_api_key, str) and gemini_api_key.strip() else None
+
+    analyze_transcript = bool(
+        data.get("analyze_transcript")
+        if data.get("analyze_transcript") is not None
+        else raw_options.get("analyze_transcript", True)
+    )
+    analyze_comments = bool(
+        data.get("analyze_comments")
+        if data.get("analyze_comments") is not None
+        else raw_options.get("analyze_comments", True)
+    )
+    analyze_chat = bool(
+        data.get("analyze_chat")
+        if data.get("analyze_chat") is not None
+        else raw_options.get("analyze_chat", True)
+    )
+
     return WorkflowSpec(
         workflow=workflow,
         options=WorkflowOptions(
@@ -154,6 +178,10 @@ def parse_workflow_request(data: dict, clip_length: str) -> WorkflowSpec:
             part_count=part_count,
             instructions=instructions,
             advanced=parse_settings(workflow, raw_options.get("advanced")),
+            gemini_api_key=normalized_gemini_key,
+            analyze_transcript=analyze_transcript,
+            analyze_comments=analyze_comments,
+            analyze_chat=analyze_chat,
         ),
         clip_length=clip_length,
     )

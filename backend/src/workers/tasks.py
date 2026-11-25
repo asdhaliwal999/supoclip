@@ -194,6 +194,11 @@ async def process_video_task(
             # Error will be caught by arq and task status will be updated
             raise
         finally:
+            try:
+                from ..youtube_proxy import cleanup_task_cookies
+                cleanup_task_cookies(task_id)
+            except Exception:
+                pass
             # The slot is held only while this process is actually rendering.
             await release_video_slot(ctx["redis"], user_id, task_id, team_id=task_team_id)
             # Hand it to the workspace's next task now instead of after its deferral.

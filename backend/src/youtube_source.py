@@ -32,6 +32,7 @@ from .youtube_proxy import (
     is_geo_restricted_error,
     YOUTUBE_DOWNLOAD_PROVIDER_YTDLP_PROXY,
     capped_height,
+    audio_first_configured,
     download_audio,
     download_audio_section,
     download_section_file,
@@ -1095,7 +1096,7 @@ def download_range_audio(
             outcome="cache_hit", nbytes=0, task_id=task_id,
         )
         return cut_audio_range(cached, dest, source_range)
-    if not proxy_configured(runtime):
+    if not proxy_configured(runtime) and not audio_first_configured(runtime):
         raise PartialDownloadUnavailable("A section download requires YOUTUBE_PROXY_URL")
     stem = dest.parent / "range-audio-section"
     try:
@@ -1159,7 +1160,7 @@ def download_audio_for_job(
                 task_id=task_id,
             )
             return existing
-        if not proxy_configured(runtime):
+        if not proxy_configured(runtime) and not audio_first_configured(runtime):
             raise YouTubeDownloadError("Audio-first download requires YOUTUBE_PROXY_URL")
         # Hold the per-video lock through download and manifest publication.
         # Concurrent jobs must not overwrite the same native downloader files.
@@ -1368,7 +1369,7 @@ def materialize_clip_source(
         pieces = _pieces(directory, manifest)
         gaps = missing_intervals([(piece.start, piece.end) for piece in pieces], needed)
 
-        if gaps and not proxy_configured(runtime):
+        if gaps and not proxy_configured(runtime) and not audio_first_configured(runtime):
             raise PartialDownloadUnavailable("Section download requires YOUTUBE_PROXY_URL")
 
         # Recheck and fill gaps under the same lock so a waiting job reuses

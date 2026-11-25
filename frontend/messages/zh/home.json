@@ -510,6 +510,15 @@
       "tooLong": "最多选择 {max} 分钟。"
     }
   },
+  "customRange": {
+    "chip": "时间范围",
+    "tooltip": "截取指定时间段",
+    "remove": "移除时间范围",
+    "endPlaceholder": "视频结尾",
+    "hint": "系统仅会下载并处理该时间段的内容。",
+    "fromTime": "从 {start} 到结尾",
+    "untilTime": "从开头到 {end}"
+  },
   "tooLongPanel": {
     "title": "这个 {runtime} 的视频超过了你 {minutes} 分钟的上限",
     "body": "选择最长 {minutes} 分钟的一段，我们只剪辑这一段。只有这一段计入你的分钟数。",

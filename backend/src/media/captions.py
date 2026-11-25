@@ -837,6 +837,14 @@ def build_assemblyai_ass_subtitles(
     if censor_spans:
         relevant_words = censored_words(relevant_words, censor_spans)
 
+    from .hinglish import devanagari_to_hinglish
+    if hook_title:
+        hook_title = devanagari_to_hinglish(hook_title)
+    for w in relevant_words:
+        raw = str(w.get("text", ""))
+        if any('\u0900' <= c <= '\u097f' for c in raw):
+            w["text"] = devanagari_to_hinglish(raw)
+
     effective_font_family, template = ensure_glyph_coverage(
         effective_font_family,
         template,

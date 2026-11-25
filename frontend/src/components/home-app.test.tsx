@@ -1155,4 +1155,20 @@ describe("a video over the per-video limit", () => {
     expect(within(panel).getByRole("button", { name: "Clip this part" })).toBeVisible();
     expect(within(panel).queryByRole("button", { name: /Upgrade to/ })).toBeNull();
   });
+
+  it("allows setting a custom time range and sends start_seconds and end_seconds", async () => {
+    await renderHome();
+
+    const startInput = screen.getByLabelText("Start");
+    const endInput = screen.getByLabelText("End");
+    fireEvent.change(startInput, { target: { value: "10:00" } });
+    fireEvent.change(endInput, { target: { value: "25:00" } });
+
+    await submitLink();
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0].source).toMatchObject({
+      start_seconds: 600,
+      end_seconds: 1500,
+    });
+  });
 });

@@ -510,6 +510,15 @@
       "tooLong": "Escolha {max} minutos ou menos."
     }
   },
+  "customRange": {
+    "chip": "Intervalo de tempo",
+    "tooltip": "Recortar intervalo específico",
+    "remove": "Remover intervalo",
+    "endPlaceholder": "Fim do vídeo",
+    "hint": "Apenas esta parte do vídeo será baixada e processada.",
+    "fromTime": "De {start} até o fim",
+    "untilTime": "Do início até {end}"
+  },
   "tooLongPanel": {
     "title": "Este vídeo de {runtime} passa do seu limite de {minutes} minutos",
     "body": "Escolha uma parte de até {minutes} minutos e cortamos só ela. Só essa parte conta nos seus minutos.",

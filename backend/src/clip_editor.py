@@ -286,6 +286,8 @@ def overlay_custom_captions(
         else:
             timed_words = get_words_in_range(transcript_data, 0.0, duration)
 
+    from .media.hinglish import devanagari_to_hinglish
+    caption_text = devanagari_to_hinglish(caption_text)
     words = caption_tokens(caption_text, timed_words)
     caption_words = _caption_words_with_timings(words, timed_words, duration)
     if not build_assemblyai_ass_subtitles(

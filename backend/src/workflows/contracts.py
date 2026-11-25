@@ -40,6 +40,10 @@ class WorkflowOptions:
     part_count: Optional[int] = None  # series only; None = auto
     instructions: str = ""  # any workflow; already normalized
     advanced: dict[str, SettingValue] = field(default_factory=dict)  # only non-default values (settings.py)
+    gemini_api_key: Optional[str] = None  # user-provided API key from local storage
+    analyze_transcript: bool = True  # analyze full video transcript with AI (default: True)
+    analyze_comments: bool = True  # analyze viewer timestamps in comments (default: True)
+    analyze_chat: bool = True  # analyze live chat replay emoji spikes (default: True)
 
     def to_json(self) -> dict[str, Any]:
         """Canonical, sorted, no empty values. Stored in tasks.workflow_options."""
@@ -52,6 +56,14 @@ class WorkflowOptions:
             out["part_count"] = self.part_count
         if self.topic:
             out["topic"] = self.topic
+        if self.gemini_api_key:
+            out["gemini_api_key"] = self.gemini_api_key
+        if not self.analyze_transcript:
+            out["analyze_transcript"] = False
+        if not self.analyze_comments:
+            out["analyze_comments"] = False
+        if not self.analyze_chat:
+            out["analyze_chat"] = False
         return out
 
     @classmethod
@@ -66,11 +78,16 @@ class WorkflowOptions:
             return cls()
         topic = raw.get("topic")
         instructions = raw.get("instructions")
+        gemini_api_key = raw.get("gemini_api_key")
         return cls(
             topic=topic.strip() if isinstance(topic, str) else "",
             part_count=_part_count(raw.get("part_count")),
             instructions=instructions.strip() if isinstance(instructions, str) else "",
             advanced=read_settings(None, raw.get("advanced")),
+            gemini_api_key=gemini_api_key.strip() if isinstance(gemini_api_key, str) else None,
+            analyze_transcript=bool(raw.get("analyze_transcript", True)),
+            analyze_comments=bool(raw.get("analyze_comments", True)),
+            analyze_chat=bool(raw.get("analyze_chat", True)),
         )
 
     def for_workflow(self, workflow: str) -> "WorkflowOptions":
@@ -80,6 +97,10 @@ class WorkflowOptions:
             part_count=self.part_count if workflow == "series" else None,
             instructions=self.instructions,
             advanced=read_settings(workflow, self.advanced),
+            gemini_api_key=self.gemini_api_key,
+            analyze_transcript=self.analyze_transcript,
+            analyze_comments=self.analyze_comments,
+            analyze_chat=self.analyze_chat,
         )
 
 

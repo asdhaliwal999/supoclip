@@ -94,6 +94,11 @@ describe("sourceRangeFields", () => {
   it("sends whole seconds", () => {
     expect(sourceRangeFields({ start: 60.4, end: 7260.6 })).toEqual({ start_seconds: 60, end_seconds: 7261 });
   });
+
+  it("handles start-only or end-only ranges", () => {
+    expect(sourceRangeFields({ start: 120.2 })).toEqual({ start_seconds: 120 });
+    expect(sourceRangeFields({ end: 360.7 })).toEqual({ end_seconds: 361 });
+  });
 });
 
 describe("tooLongRangeOffer", () => {

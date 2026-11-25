@@ -2105,6 +2105,7 @@ def render_reframed_clip_ffmpeg(
     fx_request: Optional[Any] = None,
     fx_report: Optional[Dict[str, Any]] = None,
     max_short_side: Optional[int] = None,
+    preset: Optional[str] = None,
 ) -> Tuple[bool, int, int]:
     """Render the final framed clip and (optionally) burn subtitles in one pass.
 
@@ -2136,13 +2137,14 @@ def render_reframed_clip_ffmpeg(
     )
 
     def composited(head: str, head_label: str, out_w: int, out_h: int, tail: str = "", **encode) -> bool:
+        encode_params = {**({"preset": preset} if preset else {}), **encode}
         if fx_request is not None:
             # P3 burns the ASS above the effects, so the head carries no subtitles
             # (otherwise the hook title would also be burned under P2's zoom).
             return _render_fx_chain(
                 input_path, output_path, head, head_label, out_w, out_h, overlays,
                 subtitle_ass_path, fonts_dir, fx_request, fx_report, tail=tail,
-                encode_args=build_final_video_encode_args(**encode), has_audio=has_audio,
+                encode_args=build_final_video_encode_args(**encode_params), has_audio=has_audio,
                 max_short_side=max_short_side,
             )
         graph, label = broll_overlay_graph(head_label, overlays, out_w, out_h)
@@ -2156,7 +2158,7 @@ def render_reframed_clip_ffmpeg(
             *broll_input_args(overlays),
             "-filter_complex", f"{head};{graph}",
             "-map", label, "-map", "0:a?",
-            *build_final_video_encode_args(**encode),
+            *build_final_video_encode_args(**encode_params),
             *audio_args,
             "-movflags", "+faststart",
             str(output_path),
@@ -2214,7 +2216,7 @@ def render_reframed_clip_ffmpeg(
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             "-vf", ",".join(filters),
-            *build_final_video_encode_args(fps=encode_fps, level=encode_level),
+            *build_final_video_encode_args(fps=encode_fps, level=encode_level, **({"preset": preset} if preset else {})),
             *audio_args,
             "-movflags", "+faststart",
             str(output_path),
@@ -2271,7 +2273,7 @@ def render_reframed_clip_ffmpeg(
         command = [
             "ffmpeg", "-y", "-i", str(input_path),
             "-vf", video_filter,
-            *build_final_video_encode_args(),
+            *build_final_video_encode_args(**({"preset": preset} if preset else {})),
             *audio_args,
             "-movflags", "+faststart",
             str(output_path),
@@ -2307,7 +2309,7 @@ def render_reframed_clip_ffmpeg(
             "ffmpeg", "-y", "-i", str(input_path),
             "-filter_complex", graph,
             "-map", map_label, "-map", "0:a?",
-            *build_final_video_encode_args(),
+            *build_final_video_encode_args(**({"preset": preset} if preset else {})),
             *audio_args,
             "-movflags", "+faststart",
             str(output_path),
@@ -2320,7 +2322,7 @@ def render_reframed_clip_ffmpeg(
     command = [
         "ffmpeg", "-y", "-i", str(input_path),
         "-vf", video_filter,
-        *build_final_video_encode_args(),
+        *build_final_video_encode_args(**({"preset": preset} if preset else {})),
         *audio_args,
         "-movflags", "+faststart",
         str(output_path),

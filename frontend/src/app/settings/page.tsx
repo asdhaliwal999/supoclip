@@ -47,10 +47,11 @@ import { UpgradeThankYou } from "@/components/billing/upgrade-thank-you";
 import { toast } from "sonner";
 import { track } from "@/lib/datafast";
 import Link from "next/link";
-import { AlertCircle, Bot, Check, ChevronRight, Clock, CreditCard, Info, Languages, Loader2, Mail, Megaphone, Share2, Type, Users } from "lucide-react";
+import { AlertCircle, Bot, Check, ChevronRight, Clock, CreditCard, Info, KeyRound, Languages, Loader2, Mail, Megaphone, Share2, Type, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DEFAULT_SITE_URL, GITHUB_URL } from "@/lib/site";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
+import { UserCredentialsCard } from "@/components/user-credentials-card";
 
 const NO_FONTS: FontOption[] = [];
 
@@ -340,6 +341,10 @@ export default function SettingsPage() {
         </Section>
 
         <HomeScreenSettings Section={Section} />
+
+        <Section icon={<KeyRound className="size-4" />} title="Local API Keys & YouTube Cookies" description="Bring your own Gemini API key and YouTube cookies. Saved directly in your browser's localStorage.">
+          <UserCredentialsCard />
+        </Section>
 
         <EmailChangeSection
           email={session.user.email}

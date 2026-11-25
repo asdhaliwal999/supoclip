@@ -1471,6 +1471,137 @@ class ClipEditingMixin:
 
 
     @serialized_task_edit
+    async def extend_clip_context(
+        self,
+        task_id: str,
+        clip_id: str,
+        before_seconds: float = 300.0,
+        after_seconds: float = 300.0,
+    ) -> Dict[str, Any]:
+        """Create a new clip copying this one but expanded by ±N minutes before & after for editing context."""
+        clip = await self.clip_repo.get_clip_by_id(self.db, clip_id)
+        if not clip or clip["task_id"] != task_id:
+            raise ValueError("Clip not found")
+
+        task = await self.task_repo.get_task_by_id(self.db, task_id)
+        if not task:
+            raise ValueError("Task not found")
+
+        from ..media.timeline import parse_timestamp_to_seconds
+        start_sec = parse_timestamp_to_seconds(clip["start_time"])
+        end_sec = parse_timestamp_to_seconds(clip["end_time"])
+
+        source_duration = task.get("source_duration_seconds")
+        new_start_sec = max(0.0, float(start_sec) - float(before_seconds))
+        new_end_sec = (
+            min(float(source_duration), float(end_sec) + float(after_seconds))
+            if source_duration
+            else (float(end_sec) + float(after_seconds))
+        )
+        new_duration = max(1.0, round(new_end_sec - new_start_sec, 2))
+
+        from sqlalchemy import text as sa_text
+        res = await self.db.execute(
+            sa_text("SELECT COALESCE(MAX(clip_order), 0) FROM generated_clips WHERE task_id = :task_id"),
+            {"task_id": task_id},
+        )
+        max_order = res.scalar() or 0
+        new_order = max_order + 1
+
+        from uuid import uuid4
+        new_clip_id = str(uuid4())
+        new_filename = f"clip_{task_id[:8]}_{new_order}.mp4"
+        new_file_path = f"uploads/clips/{new_filename}"
+
+        start_str = self._seconds_to_mmss(new_start_sec)
+        end_str = self._seconds_to_mmss(new_end_sec)
+        base_title = clip.get("hook_title") or "Clip"
+        def _fmt_dur(sec: float) -> str:
+            s = int(round(sec))
+            if s >= 60 and s % 60 == 0:
+                return f"{s // 60}m"
+            elif s >= 60:
+                return f"{s // 60}m{s % 60}s"
+            return f"{s}s"
+
+        if abs(before_seconds - after_seconds) < 0.1:
+            suffix = f"(+{_fmt_dur(before_seconds)} Extended)"
+        else:
+            parts = []
+            if before_seconds > 0:
+                parts.append(f"-{_fmt_dur(before_seconds)}")
+            if after_seconds > 0:
+                parts.append(f"+{_fmt_dur(after_seconds)}")
+            suffix = f"({'/'.join(parts)} Extended)" if parts else "(Extended)"
+        new_hook_title = f"{base_title} {suffix}"
+
+        extended_text = clip.get("text") or ""
+        try:
+            from ..youtube_utils import get_youtube_video_id
+            video_id = get_youtube_video_id(task.get("source_url") or "")
+            cache_path = Path("uploads/youtube-cache") / (video_id or "") / "audio-original-v2.transcript_cache.json"
+            if cache_path.exists():
+                with open(cache_path, "r", encoding="utf-8") as f:
+                    cache_data = json.load(f)
+                words = cache_data.get("words", [])
+                range_words = [
+                    w.get("text", "")
+                    for w in words
+                    if (w.get("start", 0) / 1000.0) >= new_start_sec and (w.get("end", 0) / 1000.0) <= new_end_sec
+                ]
+                if range_words:
+                    extended_text = " ".join(range_words)
+        except Exception:
+            logger.debug("Could not read transcript words for extended clip range", exc_info=True)
+
+        from ..media.hinglish import devanagari_to_hinglish
+        extended_text = devanagari_to_hinglish(extended_text)
+
+        workflow_meta = {
+            "ranges": [[new_start_sec, new_end_sec]],
+            "parent_clip_id": clip_id,
+            "extended_context": True,
+            "before_seconds": before_seconds,
+            "after_seconds": after_seconds,
+        }
+
+        created_id = await self.clip_repo.create_clip(
+            self.db,
+            task_id=task_id,
+            filename=new_filename,
+            file_path=new_file_path,
+            start_time=start_str,
+            end_time=end_str,
+            duration=new_duration,
+            text=extended_text,
+            relevance_score=clip.get("relevance_score", 0.8),
+            reasoning=f"Extended ±5m context from clip {clip.get('clip_order')}",
+            clip_order=new_order,
+            virality_score=clip.get("virality_score", 0),
+            hook_score=clip.get("hook_score", 0),
+            engagement_score=clip.get("engagement_score", 0),
+            value_score=clip.get("value_score", 0),
+            shareability_score=clip.get("shareability_score", 0),
+            hook_type=clip.get("hook_type"),
+            hook_title=new_hook_title,
+            clip_id=new_clip_id,
+            workflow_meta=workflow_meta,
+        )
+
+        return {
+            "id": created_id,
+            "task_id": task_id,
+            "filename": new_filename,
+            "start_time": start_str,
+            "end_time": end_str,
+            "duration": new_duration,
+            "clip_order": new_order,
+            "hook_title": new_hook_title,
+            "redirect_url": f"/tasks/{task_id}/edit?clip={created_id}",
+        }
+
+
+    @serialized_task_edit
     async def merge_clips(self, task_id: str, clip_ids: list[str]) -> Dict[str, Any]:
         if len(clip_ids) < 2 or len(set(clip_ids)) != len(clip_ids):
             raise ValueError("At least two distinct clips are required to merge")

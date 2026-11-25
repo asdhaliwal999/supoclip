@@ -6,9 +6,10 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 import {
   AlertCircle, ArrowRight, ArrowUp, Captions, CaptionsOff, Check, ChevronDown, Clapperboard, Crop, FileVideo, SlidersHorizontal,
-  Info, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
+  Info, KeyRound, ListOrdered, Loader2, MessageSquareText, Timer, Paperclip, Sparkles, Target, Upload, Link2, Wand2, X, Zap,
 } from "lucide-react";
 import { CaptionSizeControl } from "@/components/caption-size-control";
 import { ComposerSettings } from "@/components/composer-settings";
@@ -37,6 +38,7 @@ import { getPublicBillingPlans, type PublicBillingPlan } from "@/lib/billing-pla
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Kbd } from "@/components/ui/kbd";
 import { useSession } from "@/lib/auth-client";
@@ -61,10 +63,12 @@ import {
 } from "@/lib/workflows";
 import { detectWorkflowIntent, looksLikeInstruction, splitSourceAndInstructions, type WorkflowIntent } from "@/lib/workflow-intent";
 import { cn } from "@/lib/utils";
-import { DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
+import { DEFAULT_MIN_RANGE_SECONDS, defaultSourceRange, formatClock, parseClock, sourceRangeFields, sourceRangeProblem, tooLongRangeOffer, type SourceRange } from "@/lib/source-range";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { DEFAULT_EDIT_STYLE, isFxTemplate, type EditStyle } from "@/lib/fx/core/types";
 import { editStylePreference, fxCreateFields, offeredFxTemplates, sendableCaptionTemplate } from "@/lib/fx/edit-style-request";
+import { UserCredentialsDialog } from "@/components/user-credentials-dialog";
+import { getStoredUserCredentials, getStoredYoutubeCookies } from "@/lib/user-credentials";
 
 const NO_FONTS: FontOption[] = [];
 const NO_TEMPLATES: CaptionTemplate[] = [];
@@ -185,6 +189,11 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const [cookieErrorState, setCookieErrorState] = useState<{
+    kind: "invalid" | "required" | "bot";
+    message: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const { data: session, isPending } = useSession();
@@ -215,6 +224,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   const [pauseThresholdMs, setPauseThresholdMs] = useState("1200");
   const [removeFillerWords, setRemoveFillerWords] = useState(true);
   const [filteredWords, setFilteredWords] = useState("");
+  const [analyzeTranscript, setAnalyzeTranscript] = useState(true);
+  const [analyzeComments, setAnalyzeComments] = useState(true);
+  const [analyzeChat, setAnalyzeChat] = useState(true);
 
   // What to make. Hidden, and always plain highlights, unless the server enables workflows.
   const router = useRouter();
@@ -297,6 +309,9 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
   // `uploadedUrl` keeps a file that was already uploaded, so picking a part doesn't upload it again.
   const [rangeOffer, setRangeOffer] = useState<{ durationSeconds: number; maxSeconds: number; minSeconds: number; uploadedUrl?: string } | null>(null);
   const [sourceRange, setSourceRange] = useState<SourceRange | null>(null);
+  const [customRangeOpen, setCustomRangeOpen] = useState(false);
+  const [customStartText, setCustomStartText] = useState("");
+  const [customEndText, setCustomEndText] = useState("");
   const rangePanelRef = useRef<HTMLElement | null>(null);
   const offerRange = useCallback((offer: NonNullable<typeof rangeOffer>) => {
     setRangeOffer(offer);
@@ -399,6 +414,12 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     setEditStyle(DEFAULT_EDIT_STYLE);
     setWorkflowLengths({});
     setAdvancedByWorkflow({});
+    setAnalyzeTranscript(true);
+    setAnalyzeComments(true);
+    setAnalyzeChat(true);
+    setCustomRangeOpen(false);
+    setCustomStartText("");
+    setCustomEndText("");
   }
 
   function chooseClipLength(value: ClipLength) {
@@ -752,6 +773,43 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     offerRange({ durationSeconds: sourceSeconds, maxSeconds: uploadMaxSeconds, minSeconds: DEFAULT_MIN_RANGE_SECONDS });
   }, [sourceType, sourceSeconds, uploadMaxSeconds, rangeOffer, offerRange]);
   const rangeProblem = rangeOffer && sourceRange ? sourceRangeProblem(sourceRange, rangeOffer) : null;
+  const customStartParsed = customStartText.trim() ? parseClock(customStartText) : (customEndText.trim() ? 0 : null);
+  const customEndParsed = customEndText.trim() ? parseClock(customEndText) : null;
+  const customRangeHasInput = Boolean(customStartText.trim() || customEndText.trim());
+
+  const customRangeProblem = useMemo(() => {
+    if (!customRangeOpen || !customRangeHasInput) return null;
+    if (customStartText.trim() && customStartParsed === null) return t("sourceRange.format");
+    if (customEndText.trim() && customEndParsed === null) return t("sourceRange.format");
+    if (customStartParsed !== null && customEndParsed !== null) {
+      if (customEndParsed <= customStartParsed) return t("sourceRange.problems.order");
+      if (customEndParsed - customStartParsed < 60) return t("sourceRange.problems.tooShort", { min: 1 });
+    }
+    if (sourceSeconds !== null) {
+      if (customStartParsed !== null && customStartParsed >= sourceSeconds) {
+        return t("sourceRange.problems.outOfBounds", { duration: formatClock(sourceSeconds) });
+      }
+      if (customEndParsed !== null && customEndParsed > sourceSeconds) {
+        return t("sourceRange.problems.outOfBounds", { duration: formatClock(sourceSeconds) });
+      }
+    }
+    return null;
+  }, [customRangeOpen, customRangeHasInput, customStartText, customEndText, customStartParsed, customEndParsed, sourceSeconds, t]);
+
+  const customRangeDurationText = useMemo(() => {
+    if (customRangeProblem || !customRangeHasInput) return null;
+    if (customStartParsed !== null && customEndParsed !== null) {
+      const len = customEndParsed - customStartParsed;
+      return t("sourceRange.selected", { length: formatClock(len), minutes: Math.ceil(len / 60) });
+    }
+    if (customStartParsed !== null && customStartParsed > 0) {
+      return t("customRange.fromTime", { start: formatClock(customStartParsed) });
+    }
+    if (customEndParsed !== null) {
+      return t("customRange.untilTime", { end: formatClock(customEndParsed) });
+    }
+    return null;
+  }, [customRangeProblem, customRangeHasInput, customStartParsed, customEndParsed, t]);
   // A team workspace's limits come from the team, so it never gets a personal plan offer.
   const tooLongUpgradePlan = rangeOffer && !billingTeamId && upgradeState?.nextPlan && upgradeState.nextPlan.youtubeMaxMinutes * 60 > rangeOffer.maxSeconds
     ? upgradeState.nextPlan
@@ -810,8 +868,8 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
     ...(editsActive ? [t(`edits.intensity.${editStyle.intensity}.label`)] : []),
   ].join(" · ");
   // Cleanup is on by default, so it isn't counted as a change here; its own section shows what's on.
-  const changedCount = advancedCount + (includeBroll ? 1 : 0) + (editsActive ? 1 : 0);
-  const settingsChanged = changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles;
+  const changedCount = advancedCount + (includeBroll ? 1 : 0) + (editsActive ? 1 : 0) + (analyzeComments ? 1 : 0) + (analyzeChat ? 1 : 0);
+  const settingsChanged = changedCount > 0 || selectedLength !== "auto" || partCount !== "auto" || customized || !addSubtitles || analyzeComments || analyzeChat;
 
   // Only what is valid is remembered, so a half-typed number never comes back to block the form.
   const settingsToSave = JSON.stringify({
@@ -931,6 +989,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
     setIsLoading(true);
     setError(null);
+    setCookieErrorState(null);
     setStatusMessage("");
 
     const fontOptions = buildFontOptionsPayload(fontFamily, fontSize, fontColor);
@@ -953,12 +1012,22 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         }
       }
 
+      let requestedRange: { start?: number; end?: number } | null = null;
+      if (rangeOffer && sourceRange) {
+        requestedRange = sourceRange;
+      } else if (customRangeHasInput && !customRangeProblem) {
+        requestedRange = {
+          ...(customStartParsed !== null ? { start: customStartParsed } : {}),
+          ...(customEndParsed !== null ? { end: customEndParsed } : {}),
+        };
+      }
+
       const request: Record<string, unknown> = {
         source: {
           url: videoUrl,
           title: sourceType === "upload" && file?.name ? file.name.slice(0, 500) : null,
           // Only once a part was picked: a whole-video request stays exactly as before.
-          ...sourceRangeFields(rangeOffer ? sourceRange : null),
+          ...sourceRangeFields(requestedRange),
         },
         font_options: fontOptions,
         caption_template: fxFields.caption_template,
@@ -983,8 +1052,33 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         if (activeWorkflow === "series" && partCount !== "auto") options.part_count = partCount;
       }
       if (advancedCount > 0) options.advanced = advancedChanges;
+
+      if (!analyzeTranscript && !analyzeComments && !analyzeChat) {
+        toast.error("Please keep at least one analysis method selected");
+        setIsLoading(false);
+        return;
+      }
+      if (workflowsEnabled) {
+        if (!analyzeTranscript) {
+          options.analyze_transcript = false;
+        }
+        if (!analyzeComments) {
+          options.analyze_comments = false;
+        }
+        if (!analyzeChat) {
+          options.analyze_chat = false;
+        }
+      }
       if (Object.keys(options).length > 0) request.workflow_options = options;
       if (sentInstructions) request.instructions = sentInstructions;
+
+      const userCreds = getStoredUserCredentials();
+      if (userCreds.geminiApiKey || userCreds.youtubeCookies) {
+        (request as Record<string, unknown>).user_credentials = {
+          gemini_api_key: userCreds.geminiApiKey ?? undefined,
+          youtube_cookies: userCreds.youtubeCookies ?? undefined,
+        };
+      }
 
       setStatusMessage(sourceType === "youtube" ? t("status.checkingLength") : t("status.starting"));
       const startResponse = await fetch("/api/tasks/create", {
@@ -999,6 +1093,24 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
           // Agent explains (in the dock) and offers the plans; the form shows the same line.
           emitPebble("pebble:preview-error", { code: info.code ?? null, message: info.message });
           setError(info.message);
+          setIsLoading(false);
+          setStatusMessage("");
+          return;
+        }
+        if (
+          info.code === "YOUTUBE_COOKIES_INVALID" ||
+          info.code === "YOUTUBE_AGE_RESTRICTED" ||
+          info.code === "YOUTUBE_BOT_DETECTION"
+        ) {
+          const storedCookies = getStoredYoutubeCookies();
+          const isInvalid =
+            info.code === "YOUTUBE_COOKIES_INVALID" ||
+            Boolean(storedCookies && info.code === "YOUTUBE_AGE_RESTRICTED");
+          setCookieErrorState({
+            kind: isInvalid ? "invalid" : info.code === "YOUTUBE_BOT_DETECTION" ? "bot" : "required",
+            message: info.message,
+          });
+          setError(null);
           setIsLoading(false);
           setStatusMessage("");
           return;
@@ -1040,6 +1152,13 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         range_minutes: Math.ceil((sourceRange.end - sourceRange.start) / 60),
         start_minutes: Math.floor(sourceRange.start / 60),
         duration_minutes: Math.round(rangeOffer.durationSeconds / 60),
+      });
+      else if (requestedRange && !alreadyProcessing) trackEvent("source_range_chosen", {
+        source_kind: analyticsSourceKind(),
+        plan: billingSummary?.plan ?? "unknown",
+        range_minutes: Math.ceil(((requestedRange.end ?? 0) - (requestedRange.start ?? 0)) / 60),
+        start_minutes: Math.floor((requestedRange.start ?? 0) / 60),
+        duration_minutes: sourceSeconds ? Math.round(sourceSeconds / 60) : 0,
       });
       if (!alreadyProcessing) track("task_created", {
         // Analytics keeps ten fields, so workflow runs lead with theirs; plain highlights reports as before.
@@ -1216,7 +1335,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
             {activeWorkflow === "topic" && (
               <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
-                <SourceBranch continues={instructionsOffered && instructionsOpen} />
+                <SourceBranch continues={(instructionsOffered && instructionsOpen) || customRangeOpen} />
                 <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><Target className="size-4" aria-hidden /></span>
                 <div className="min-w-0 flex-1">
                   <label htmlFor="workflow-topic" className="sr-only">{t("topic.label")}</label>
@@ -1246,7 +1365,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
 
             {instructionsOffered && instructionsOpen && (
               <div className="relative flex items-start gap-2 pb-2 pl-[3.5rem] pr-3 sm:pl-[3.75rem] sm:pr-4">
-                <SourceBranch />
+                <SourceBranch continues={customRangeOpen} />
                 <span className="mt-1 flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"><MessageSquareText className="size-4" aria-hidden /></span>
                 <div className="min-w-0 flex-1">
                   <Textarea
@@ -1285,6 +1404,60 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               </div>
             )}
 
+            {/* Time range: always visible right below video URL */}
+            <div className="relative flex items-center gap-2 pb-2 pl-3 pr-3 text-xs sm:pl-[4.5rem] sm:pr-4">
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted/60 text-muted-foreground">
+                <Timer className="size-3.5" aria-hidden />
+              </span>
+              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+                <span className="text-xs font-medium text-muted-foreground hidden xs:inline">{t("customRange.chip")}:</span>
+                <div className="flex items-center gap-1">
+                  <Input
+                    id="custom-range-start"
+                    type="text"
+                    value={customStartText}
+                    onChange={(e) => setCustomStartText(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleSubmit(); } }}
+                    placeholder="0:00:00"
+                    aria-label={t("sourceRange.start")}
+                    className="h-7 w-20 sm:w-24 font-mono text-xs tabular-nums bg-transparent"
+                    disabled={controlsDisabled}
+                  />
+                  <span className="text-muted-foreground/60 text-xs font-mono">–</span>
+                  <Input
+                    id="custom-range-end"
+                    type="text"
+                    value={customEndText}
+                    onChange={(e) => setCustomEndText(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleSubmit(); } }}
+                    placeholder={t("customRange.endPlaceholder")}
+                    aria-label={t("sourceRange.end")}
+                    className="h-7 w-24 sm:w-28 font-mono text-xs tabular-nums bg-transparent"
+                    disabled={controlsDisabled}
+                  />
+                </div>
+                {customRangeProblem && (
+                  <span role="alert" className="text-xs text-destructive">{customRangeProblem}</span>
+                )}
+                {!customRangeProblem && customRangeDurationText && (
+                  <span role="status" className="text-xs text-muted-foreground font-mono">({customRangeDurationText})</span>
+                )}
+                {customRangeHasInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomStartText("");
+                      setCustomEndText("");
+                    }}
+                    disabled={controlsDisabled}
+                    className="text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2 ml-1"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+
             {(rescue || suggestion?.workflow) && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pb-2 pl-3 pr-3 text-xs text-muted-foreground sm:pl-[4.5rem] sm:pr-4">
                 {rescue?.kind === "moved" && (
@@ -1314,7 +1487,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               </div>
             )}
 
-            <div className="flex items-center gap-1 px-3 pb-3 sm:px-4">
+            <div className="flex items-center gap-1.5 px-3 pb-3 sm:px-4">
               {!file && (
                 <Chip onClick={() => fileInputRef.current?.click()} disabled={controlsDisabled} aria-label={t("uploadFile")} aria-describedby="source-limits">
                   <Paperclip className="size-3.5" /><span className="hidden sm:inline">{t("upload")}</span>
@@ -1322,7 +1495,6 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               )}
 
               {instructionsOffered && (
-                // Icon-only like B-roll, so the desktop composer stays on one row.
                 <Chip
                   data-tour="instructions"
                   onClick={toggleInstructions}
@@ -1337,6 +1509,143 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   <MessageSquareText className="size-3.5" />
                 </Chip>
               )}
+
+              {(() => {
+                const activeCount = (analyzeTranscript ? 1 : 0) + (analyzeComments ? 1 : 0) + (analyzeChat ? 1 : 0);
+                const chipLabel =
+                  activeCount === 3
+                    ? "All 3 Analysis"
+                    : activeCount === 2
+                    ? (analyzeComments && analyzeChat ? "Comments & Chat" : analyzeTranscript && analyzeComments ? "Transcript & Comments" : "Transcript & Chat")
+                    : analyzeTranscript
+                    ? "Transcript"
+                    : analyzeComments
+                    ? "Comments"
+                    : analyzeChat
+                    ? "Live Chat"
+                    : "None";
+
+                return (
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Chip
+                        disabled={controlsDisabled}
+                        active={activeCount > 0}
+                        className="px-2 sm:px-2.5"
+                        title="Analysis Sources: Full Video Transcription, Comments & Live Chat Replay"
+                      >
+                        <Sparkles className="size-3.5 text-brand shrink-0" />
+                        <span className="hidden sm:inline">{chipLabel}</span>
+                        <span className="inline-flex items-center justify-center size-4 rounded-full bg-brand/15 text-brand text-[10px] font-semibold">
+                          {activeCount}
+                        </span>
+                      </Chip>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-[min(92vw,360px)] max-h-[85vh] overflow-y-auto space-y-3 p-4">
+                      <div>
+                        <h4 className="text-sm font-semibold text-foreground">Analysis Methods</h4>
+                        <p className="text-xs text-muted-foreground mt-0.5">
+                          Select which sources to analyze for highlight moments.
+                        </p>
+                      </div>
+                      <div className="space-y-2.5">
+                        <label
+                          htmlFor="quick-transcript-toggle"
+                          className={cn(
+                            "flex items-start gap-2.5 rounded-lg border p-2.5 hover:bg-muted/50 cursor-pointer transition-colors",
+                            analyzeTranscript && "border-brand/40 bg-brand/5"
+                          )}
+                        >
+                          <Checkbox
+                            id="quick-transcript-toggle"
+                            checked={analyzeTranscript}
+                            onCheckedChange={(c) => {
+                              const val = Boolean(c);
+                              if (!val && !analyzeComments && !analyzeChat) {
+                                toast.error("Please keep at least one analysis method selected");
+                                return;
+                              }
+                              setAnalyzeTranscript(val);
+                            }}
+                            disabled={controlsDisabled}
+                            className="mt-0.5"
+                          />
+                          <div className="space-y-0.5">
+                            <span className="text-xs font-medium text-foreground block">
+                              Full Video Transcription & AI
+                            </span>
+                            <span className="text-[11px] text-muted-foreground block">
+                              Transcribes full video speech & analyzes AI highlight moments across the entire video.
+                            </span>
+                          </div>
+                        </label>
+
+                        <label
+                          htmlFor="quick-comments-toggle"
+                          className={cn(
+                            "flex items-start gap-2.5 rounded-lg border p-2.5 hover:bg-muted/50 cursor-pointer transition-colors",
+                            analyzeComments && "border-brand/40 bg-brand/5"
+                          )}
+                        >
+                          <Checkbox
+                            id="quick-comments-toggle"
+                            checked={analyzeComments}
+                            onCheckedChange={(c) => {
+                              const val = Boolean(c);
+                              if (!val && !analyzeTranscript && !analyzeChat) {
+                                toast.error("Please keep at least one analysis method selected");
+                                return;
+                              }
+                              setAnalyzeComments(val);
+                            }}
+                            disabled={controlsDisabled}
+                            className="mt-0.5"
+                          />
+                          <div className="space-y-0.5">
+                            <span className="text-xs font-medium text-foreground block">
+                              Analyze Video Comments
+                            </span>
+                            <span className="text-[11px] text-muted-foreground block">
+                              Mine viewer timestamp bookmarks & top comment highlights without full transcription.
+                            </span>
+                          </div>
+                        </label>
+
+                        <label
+                          htmlFor="quick-chat-toggle"
+                          className={cn(
+                            "flex items-start gap-2.5 rounded-lg border p-2.5 hover:bg-muted/50 cursor-pointer transition-colors",
+                            analyzeChat && "border-brand/40 bg-brand/5"
+                          )}
+                        >
+                          <Checkbox
+                            id="quick-chat-toggle"
+                            checked={analyzeChat}
+                            onCheckedChange={(c) => {
+                              const val = Boolean(c);
+                              if (!val && !analyzeTranscript && !analyzeComments) {
+                                toast.error("Please keep at least one analysis method selected");
+                                return;
+                              }
+                              setAnalyzeChat(val);
+                            }}
+                            disabled={controlsDisabled}
+                            className="mt-0.5"
+                          />
+                          <div className="space-y-0.5">
+                            <span className="text-xs font-medium text-foreground block">
+                              Analyze Live Chat Replay
+                            </span>
+                            <span className="text-[11px] text-muted-foreground block">
+                              Mine emoji reaction spikes (funny 😂, hype 🔥, emotional 😭) without full transcription.
+                            </span>
+                          </div>
+                        </label>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                );
+              })()}
 
               <ComposerSettings
                 label={t("composerSettings.chip")}
@@ -1538,6 +1847,116 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                       disabled={controlsDisabled}
                     />
                   ) }] : []),
+                  {
+                    id: "signals",
+                    label: "Analysis Sources",
+                    icon: <Sparkles className="size-4 text-brand" />,
+                    count: (analyzeTranscript ? 1 : 0) + (analyzeComments ? 1 : 0) + (analyzeChat ? 1 : 0),
+                    content: (
+                      <div className="space-y-4 text-xs">
+                        <div>
+                          <p className="text-sm font-medium text-foreground">Analysis Methods</p>
+                          <p className="text-muted-foreground mt-0.5">
+                            Choose which sources to analyze for highlights and clip generation.
+                          </p>
+                        </div>
+                        <div className="space-y-3">
+                          <label
+                            htmlFor="analyze-transcript-toggle"
+                            className={cn(
+                              "flex items-start gap-3 rounded-lg border p-3 hover:bg-muted/50 cursor-pointer transition-colors",
+                              analyzeTranscript && "border-brand/40 bg-brand/5"
+                            )}
+                          >
+                            <Checkbox
+                              id="analyze-transcript-toggle"
+                              checked={analyzeTranscript}
+                              onCheckedChange={(checked) => {
+                                const val = Boolean(checked);
+                                if (!val && !analyzeComments && !analyzeChat) {
+                                  toast.error("Please keep at least one analysis method selected");
+                                  return;
+                                }
+                                setAnalyzeTranscript(val);
+                              }}
+                              disabled={controlsDisabled}
+                              className="mt-0.5"
+                            />
+                            <div className="space-y-0.5">
+                              <span className="font-medium text-foreground text-sm block">
+                                Full Video Transcription & AI
+                              </span>
+                              <span className="text-muted-foreground block text-xs">
+                                Transcribe full audio and analyze AI moments across the entire video.
+                              </span>
+                            </div>
+                          </label>
+
+                          <label
+                            htmlFor="analyze-comments-toggle"
+                            className={cn(
+                              "flex items-start gap-3 rounded-lg border p-3 hover:bg-muted/50 cursor-pointer transition-colors",
+                              analyzeComments && "border-brand/40 bg-brand/5"
+                            )}
+                          >
+                            <Checkbox
+                              id="analyze-comments-toggle"
+                              checked={analyzeComments}
+                              onCheckedChange={(checked) => {
+                                const val = Boolean(checked);
+                                if (!val && !analyzeTranscript && !analyzeChat) {
+                                  toast.error("Please keep at least one analysis method selected");
+                                  return;
+                                }
+                                setAnalyzeComments(val);
+                              }}
+                              disabled={controlsDisabled}
+                              className="mt-0.5"
+                            />
+                            <div className="space-y-0.5">
+                              <span className="font-medium text-foreground text-sm block">
+                                Analyze Video Comments
+                              </span>
+                              <span className="text-muted-foreground block text-xs">
+                                Extract viewer timestamp bookmarks and high-engagement moments from comments without full video transcription.
+                              </span>
+                            </div>
+                          </label>
+
+                          <label
+                            htmlFor="analyze-chat-toggle"
+                            className={cn(
+                              "flex items-start gap-3 rounded-lg border p-3 hover:bg-muted/50 cursor-pointer transition-colors",
+                              analyzeChat && "border-brand/40 bg-brand/5"
+                            )}
+                          >
+                            <Checkbox
+                              id="analyze-chat-toggle"
+                              checked={analyzeChat}
+                              onCheckedChange={(checked) => {
+                                const val = Boolean(checked);
+                                if (!val && !analyzeTranscript && !analyzeComments) {
+                                  toast.error("Please keep at least one analysis method selected");
+                                  return;
+                                }
+                                setAnalyzeChat(val);
+                              }}
+                              disabled={controlsDisabled}
+                              className="mt-0.5"
+                            />
+                            <div className="space-y-0.5">
+                              <span className="font-medium text-foreground text-sm block">
+                                Analyze Live Chat Replay
+                              </span>
+                              <span className="text-muted-foreground block text-xs">
+                                Mine emoji reaction spikes (funny 😂, hype 🔥, emotional 😭) in live streams without full video transcription.
+                              </span>
+                            </div>
+                          </label>
+                        </div>
+                      </div>
+                    ),
+                  },
                 ]}
                 trigger={
                   <Chip data-tour="composer-settings" disabled={controlsDisabled} active={settingsChanged} className="min-w-0">
@@ -1551,6 +1970,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
               />
 
               <div className="ml-auto flex shrink-0 items-center gap-2">
+                <UserCredentialsDialog open={credentialsOpen} onOpenChange={setCredentialsOpen} />
                 {/* The shortcut hint gives way to the workflow chips; empty, it takes no room. */}
                 <span className="hidden text-xs text-muted-foreground sm:inline-flex sm:items-center sm:gap-1 sm:empty:hidden">
                   {isLoading ? <span role="status">{statusMessage || t("status.working")}</span> : hasSource && !workflowsEnabled ? <><Kbd>⌘</Kbd><Kbd>↵</Kbd></> : null}
@@ -1579,7 +1999,7 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                   size="icon"
                   data-tour="composer-generate"
                   aria-label={t(`generateByWorkflow.${activeWorkflow}`)}
-                  disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles || topicProblem !== null || instructionsTooLong || advancedProblem !== null}
+                  disabled={!hasSource || isLoading || lengthLoading || awaitingWorkflows || awaitingEditStyles || topicProblem !== null || instructionsTooLong || advancedProblem !== null || customRangeProblem !== null}
                   className="size-9 rounded-full bg-brand text-brand-foreground shadow-sm hover:bg-brand/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
                 >
                   {isLoading ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
@@ -1645,6 +2065,39 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
                     : t("lengthErrors.durationUnavailable.title")}
                 </p>
                 <p className="mt-1 text-muted-foreground">{t(`lengthErrors.${lengthError.kind}.body`)}</p>
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {cookieErrorState && (
+            <Alert className="mt-4 border-amber-300 bg-amber-50 dark:border-amber-800/80 dark:bg-amber-950/50">
+              <KeyRound className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              <AlertDescription className="space-y-2 text-sm text-amber-900 dark:text-amber-200">
+                <p className="font-semibold">
+                  {cookieErrorState.kind === "invalid"
+                    ? "YouTube Cookies Expired or Invalid"
+                    : cookieErrorState.kind === "required"
+                    ? "Age-Restricted Video: Cookies Required"
+                    : "Bot Verification Required"}
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-300/90 leading-relaxed">
+                  {cookieErrorState.message}
+                </p>
+                <div className="pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 gap-2 border-amber-300 bg-amber-100/60 hover:bg-amber-200/60 dark:border-amber-700 dark:bg-amber-900/40 text-xs font-medium"
+                    onClick={() => {
+                      setCredentialsOpen(true);
+                      setCookieErrorState(null);
+                    }}
+                  >
+                    <KeyRound className="size-3.5" />
+                    {cookieErrorState.kind === "invalid" ? "Update YouTube Cookies" : "Add YouTube Cookies"}
+                  </Button>
+                </div>
               </AlertDescription>
             </Alert>
           )}

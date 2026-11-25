@@ -11,6 +11,12 @@ temp/
 frontend/e2e/.seed.json
 frontend/playwright-report/
 frontend/test-results/
+cookies.txt
+*cookies*.txt
+backend/cookies.txt
+uploads/
+backend/uploads/
+
 
 # local demo / scratch artifacts (not for the repo)
 backend/demo_clips/
@@ -25,3 +31,6 @@ docs/youtube-provider-registry*.json
 
 # Local agent checkouts
 .claude/worktrees/
+
+# Local redis dump
+dump.rdb

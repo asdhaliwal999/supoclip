@@ -93,10 +93,16 @@ export function shiftStart(previous: SourceRange, start: number, { durationSecon
   return { start, end: Math.min(duration, start + length) };
 }
 
-/** Request fields for `source`: nothing for the whole video, so that request stays exactly as before. */
-export function sourceRangeFields(range: SourceRange | null): { start_seconds?: number; end_seconds?: number } {
+export function sourceRangeFields(range: { start?: number | null; end?: number | null } | null): { start_seconds?: number; end_seconds?: number } {
   if (!range) return {};
-  return { start_seconds: Math.round(range.start), end_seconds: Math.round(range.end) };
+  const fields: { start_seconds?: number; end_seconds?: number } = {};
+  if (typeof range.start === "number" && Number.isFinite(range.start)) {
+    fields.start_seconds = Math.max(0, Math.round(range.start));
+  }
+  if (typeof range.end === "number" && Number.isFinite(range.end)) {
+    fields.end_seconds = Math.max(0, Math.round(range.end));
+  }
+  return fields;
 }
 
 /** A `VIDEO_TOO_LONG` the user can answer by picking a part of the video. Livestreams and unknown lengths can't. */
