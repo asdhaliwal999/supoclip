@@ -1965,9 +1965,22 @@ class VideoService:
             raise Exception("Task cancelled")
 
         if progress_callback:
-            await progress_callback(
-                50, "Analyzing content with AI...", "processing"
-            )
+            if analyze_transcript:
+                await progress_callback(
+                    50, "Analyzing content with AI...", "processing"
+                )
+            elif analyze_comments and analyze_chat:
+                await progress_callback(
+                    50, "Analyzing comments and chat for highlights...", "processing"
+                )
+            elif analyze_comments:
+                await progress_callback(
+                    50, "Analyzing comments for timestamp highlights...", "processing"
+                )
+            else:
+                await progress_callback(
+                    50, "Analyzing live chat replay for highlights...", "processing"
+                )
 
         relevant_parts = None
         if analyze_transcript and checkpoint.get("analysis"):
@@ -2538,12 +2551,29 @@ class VideoService:
                 )
                 file_duration = VideoService._get_file_duration(video_path)
 
-            # Step 2: Generate transcript
+            analyze_transcript = (
+                workflow_spec.options.analyze_transcript if workflow_spec is not None else True
+            )
+            analyze_comments = (
+                workflow_spec.options.analyze_comments if workflow_spec is not None else True
+            )
+            analyze_chat = (
+                workflow_spec.options.analyze_chat if workflow_spec is not None else True
+            )
+
+            # Step 2: Generate transcript or prepare audience highlights
             if should_cancel and await should_cancel():
                 raise Exception("Task cancelled")
 
             if progress_callback:
-                await progress_callback(30, "Generating transcript...", "processing")
+                if analyze_transcript:
+                    await progress_callback(30, "Generating transcript...", "processing")
+                elif analyze_comments and analyze_chat:
+                    await progress_callback(30, "Analyzing comments & chat...", "processing")
+                elif analyze_comments:
+                    await progress_callback(30, "Analyzing comments...", "processing")
+                else:
+                    await progress_callback(30, "Analyzing live chat replay...", "processing")
 
             transcript = checkpoint.get("transcript") or cached_transcript
             transcript_data = checkpoint.get("transcript_data")
@@ -2559,15 +2589,6 @@ class VideoService:
                     temporary.unlink(missing_ok=True)
             # Database text alone cannot recreate timed captions or cleanup.
             # Repair older caches whose word-timing sidecar was removed.
-            analyze_transcript = (
-                workflow_spec.options.analyze_transcript if workflow_spec is not None else True
-            )
-            analyze_comments = (
-                workflow_spec.options.analyze_comments if workflow_spec is not None else False
-            )
-            analyze_chat = (
-                workflow_spec.options.analyze_chat if workflow_spec is not None else False
-            )
 
             if analyze_transcript:
                 needs_word_timings = (

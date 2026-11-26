@@ -1058,16 +1058,17 @@ export default function HomeApp({ agentLink, agentLocked, preview }: {
         setIsLoading(false);
         return;
       }
-      if (workflowsEnabled) {
-        if (!analyzeTranscript) {
-          options.analyze_transcript = false;
-        }
-        if (!analyzeComments) {
-          options.analyze_comments = false;
-        }
-        if (!analyzeChat) {
-          options.analyze_chat = false;
-        }
+      if (!analyzeTranscript) {
+        options.analyze_transcript = false;
+        request.analyze_transcript = false;
+      }
+      if (!analyzeComments) {
+        options.analyze_comments = false;
+        request.analyze_comments = false;
+      }
+      if (!analyzeChat) {
+        options.analyze_chat = false;
+        request.analyze_chat = false;
       }
       if (Object.keys(options).length > 0) request.workflow_options = options;
       if (sentInstructions) request.instructions = sentInstructions;
