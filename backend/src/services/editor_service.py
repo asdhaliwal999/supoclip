@@ -198,6 +198,40 @@ def initial_caption_style(
     position_y = caption_settings.get("position_y") or template.get("position_y") or 0.78
     # Generation centres the text at this pixel row; the editor stores it as a fraction.
     center_px = round(height * float(position_y)) if caption_settings.get("position_is_center") else get_safe_vertical_position(height, int(font_px * 1.5), float(position_y))
+
+    if isinstance(caption_settings.get("caption_style"), dict):
+        custom = caption_settings["caption_style"]
+        custom_font = custom.get("font")
+        if custom_font not in EDITOR_FONTS:
+            custom_font = font
+        custom_color = custom.get("color")
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(custom_color or "")):
+            custom_color = color if re.fullmatch(r"#[0-9a-fA-F]{6}", color or "") else "#FFFFFF"
+        custom_accent = custom.get("accent")
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(custom_accent or "")):
+            custom_accent = accent if re.fullmatch(r"#[0-9a-fA-F]{6}", accent or "") else "#FACC15"
+        try:
+            custom_y = float(custom.get("y", center_px / height))
+        except (ValueError, TypeError):
+            custom_y = center_px / height
+        try:
+            custom_size = int(custom.get("size", round(font_px * 1080 / width)))
+        except (ValueError, TypeError):
+            custom_size = round(font_px * 1080 / width)
+        return {
+            "enabled": bool(custom.get("enabled", enabled)),
+            "font": custom_font,
+            "size": max(20, min(132, custom_size)),
+            "color": custom_color,
+            "accent": custom_accent,
+            "y": max(0.1, min(0.9, custom_y)),
+            "background": bool(custom.get("background", False)),
+            "wordsPerLine": max(1, min(8, int(custom.get("wordsPerLine") or 4))),
+            "karaoke": bool(custom.get("karaoke", False)),
+            "uppercase": bool(custom.get("uppercase", False)),
+            "template": custom.get("template") or task.get("caption_template") or "default",
+        }
+
     return {
         "enabled": enabled,
         "font": font,

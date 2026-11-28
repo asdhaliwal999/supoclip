@@ -227,6 +227,25 @@ class EditorStore:
             await db.commit()
         return saved
 
+    async def apply_caption_style_to_task(self, task_id: str, captions: dict, *, exclude_clip_id: str | None = None) -> int:
+        """Update captions across existing drafts for a task."""
+        captions_json = json.dumps(captions, allow_nan=False)
+        query = """
+            UPDATE editor_sessions
+            SET draft = jsonb_set(draft, '{captions}', CAST(:captions AS JSONB)),
+                draft_revision = draft_revision + 1,
+                updated_at = NOW()
+            WHERE task_id = :task_id AND draft IS NOT NULL
+        """
+        params = {"task_id": task_id, "captions": captions_json}
+        if exclude_clip_id:
+            query += " AND clip_id != :exclude_clip_id"
+            params["exclude_clip_id"] = exclude_clip_id
+        async with self._session() as db:
+            result = await db.execute(text(query), params)
+            await db.commit()
+            return result.rowcount
+
     async def delete(self, key: str) -> None:
         async with self._session() as db:
             await db.execute(text("DELETE FROM editor_sessions WHERE id = :id"), {"id": key})

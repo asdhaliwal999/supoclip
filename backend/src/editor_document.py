@@ -824,7 +824,7 @@ def run_render(
                     process.kill()
                     process.wait()
             progress_path.unlink(missing_ok=True)
-            log_path.unlink(missing_ok=True)
+    log_path.unlink(missing_ok=True)
 
 
 class RenderHooks(NamedTuple):

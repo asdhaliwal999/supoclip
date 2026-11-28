@@ -112,6 +112,18 @@ class MemoryEditorStore:
         self._touch(key)
         return row["revision"]
 
+    async def apply_caption_style_to_task(self, task_id: str, captions: dict, *, exclude_clip_id: str | None = None) -> int:
+        count = 0
+        for row in self.sessions.values():
+            if row.get("task_id") == task_id and row.get("draft") is not None:
+                if exclude_clip_id and row.get("clip_id") == exclude_clip_id:
+                    continue
+                row["draft"]["captions"] = copy.deepcopy(captions)
+                row["revision"] = row.get("revision", 0) + 1
+                row["updated"] = time.time()
+                count += 1
+        return count
+
     async def delete(self, key):
         self.sessions.pop(key, None)
         for job_id in [j for j, job in self.jobs_by_id.items() if job["session_id"] == key]:

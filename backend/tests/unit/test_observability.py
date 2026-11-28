@@ -71,3 +71,16 @@ def test_posthog_disabled_without_token(monkeypatch):
     monkeypatch.delenv("POSTHOG_PROJECT_TOKEN", raising=False)
     monkeypatch.setattr(observability, "_posthog_client", None)
     assert observability.get_posthog_client() is None
+
+
+def test_configure_logging_respects_cron_log_level(monkeypatch):
+    monkeypatch.setenv("SUPOCLIP_SERVICE", "cron-worker")
+    monkeypatch.setenv("CRON_LOG_LEVEL", "WARNING")
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
+    observability.configure_logging()
+    assert logging.getLogger().level == logging.WARNING
+
+    # Non-cron service uses LOG_LEVEL
+    monkeypatch.setenv("SUPOCLIP_SERVICE", "backend")
+    observability.configure_logging()
+    assert logging.getLogger().level == logging.INFO

@@ -17,8 +17,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-# Timestamp patterns in comments: e.g. 1:23, 01:23, 1:02:30, 01:02:30
-TIMESTAMP_REGEX = re.compile(r"\b(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)\b")
+# Timestamp patterns in comments:
+# 1. H:MM:SS or HH:MM:SS (e.g. 1:13:46, 02:42:58)
+# 2. M:SS, MM:SS, or MMM:SS (e.g. 9:20, 42:10, 75:20)
+# 3. Verbal format: 1h 30m, 2hr 15min
+TIMESTAMP_REGEX = re.compile(
+    r"(?<![\d/])(?:(?:(\d{1,2}):([0-5]\d):([0-5]\d))|(?:(\d{1,3}):([0-5]\d))|(\d{1,2})\s*(?:hours?|hrs?|h)\s*(\d{1,2})\s*(?:minutes?|mins?|m)?)(?![\d/])",
+    re.IGNORECASE,
+)
 
 # Category Emojis and Keywords for Live Chat
 FUNNY_INDICATORS = frozenset({
@@ -49,15 +55,18 @@ def format_timestamp(seconds: float) -> str:
 
 
 def parse_timestamp_seconds(text: str) -> Optional[int]:
-    """Parse a timestamp string like '12:34' or '1:02:34' into seconds."""
+    """Parse a timestamp string like '12:34', '1:02:34', or '1h 30m' into seconds."""
     match = TIMESTAMP_REGEX.search(text)
     if not match:
         return None
-    h, m, s = match.groups()
-    hours = int(h) if h else 0
-    minutes = int(m)
-    seconds = int(s)
-    return hours * 3600 + minutes * 60 + seconds
+    h1, m1, s1, m2, s2, h3, m3 = match.groups()
+    if h1 is not None:
+        return int(h1) * 3600 + int(m1) * 60 + int(s1)
+    if m2 is not None:
+        return int(m2) * 60 + int(s2)
+    if h3 is not None:
+        return int(h3) * 3600 + int(m3 or 0) * 60
+    return None
 
 
 def _target_clip_seconds(clip_length: str) -> int:
@@ -113,12 +122,24 @@ def extract_comment_highlights(
         
         # Find all timestamp mentions in this comment
         for match in TIMESTAMP_REGEX.finditer(text):
-            h, m, s = match.groups()
-            hours = int(h) if h else 0
-            ts = hours * 3600 + int(m) * 60 + int(s)
+            h1, m1, s1, m2, s2, h3, m3 = match.groups()
+            if h1 is not None:
+                hours = int(h1)
+                if hours > 12:
+                    continue
+                ts = hours * 3600 + int(m1) * 60 + int(s1)
+            elif m2 is not None:
+                ts = int(m2) * 60 + int(s2)
+            elif h3 is not None:
+                hours = int(h3)
+                if hours > 12:
+                    continue
+                ts = hours * 3600 + int(m3 or 0) * 60
+            else:
+                continue
             
             # Timestamp must fall within video duration
-            if ts < 0 or ts >= duration_seconds:
+            if ts < 0 or (duration_seconds > 0 and ts >= duration_seconds):
                 continue
 
             candidates.append({
@@ -130,7 +151,7 @@ def extract_comment_highlights(
     if not candidates:
         return []
 
-    # Cluster timestamps within 15 seconds of each other
+    # Cluster timestamps within a 20-second gap of the cluster start
     candidates.sort(key=lambda c: c["timestamp"])
     clusters: List[List[Dict[str, Any]]] = []
     current_cluster: List[Dict[str, Any]] = []
@@ -138,7 +159,7 @@ def extract_comment_highlights(
     for cand in candidates:
         if not current_cluster:
             current_cluster.append(cand)
-        elif abs(cand["timestamp"] - current_cluster[-1]["timestamp"]) <= 15:
+        elif abs(cand["timestamp"] - current_cluster[0]["timestamp"]) <= 20:
             current_cluster.append(cand)
         else:
             clusters.append(current_cluster)
@@ -152,26 +173,41 @@ def extract_comment_highlights(
         duplicate_count = len(cluster)
         max_likes = max(c["likes"] for c in cluster)
         total_likes = sum(c["likes"] for c in cluster)
-        center_ts = int(sum(c["timestamp"] for c in cluster) / len(cluster))
 
         best_cand = max(cluster, key=lambda c: c["likes"])
+        # Anchor timestamp: always choose the least (earliest) timestamp in the cluster
+        # so the setup and context leading up to the action is never cut off
+        anchor_ts = min(c["timestamp"] for c in cluster)
+
         # Score emphasizes like counts heavily while rewarding duplicate community mentions
         score = 20 + min(max_likes * 0.5, 60) + min(duplicate_count * 10, 20)
 
-        # Build window around timestamp (lead-in 30%, follow-through 70%)
-        lead_in = int(target_duration * 0.35)
-        start = max(0, center_ts - lead_in)
-        end = min(int(duration_seconds), start + target_duration)
+        # Build clip start around timestamp with 3-second lead-in for in-game visuals/reactions
+        lead_in = 3
+        start = max(0, anchor_ts - lead_in)
+        target_clip_sec = max(30, min(60, target_duration if target_duration else 35))
+        end = min(int(duration_seconds), start + target_clip_sec)
         if end - start < 15:
             continue
 
         hook_title = clean_comment_title(best_cand["text"])
+
+        # 1-minute window around comment timestamp for download
+        window_lead = 3
+        win_start = max(0, anchor_ts - window_lead)
+        win_end = min(int(duration_seconds), win_start + 60)
 
         scored_clusters.append({
             "start_time": format_timestamp(start),
             "end_time": format_timestamp(end),
             "start_seconds": start,
             "end_seconds": end,
+            "anchor_timestamp": anchor_ts,
+            "anchor_time_str": format_timestamp(anchor_ts),
+            "window_start": win_start,
+            "window_end": win_end,
+            "window_start_str": format_timestamp(win_start),
+            "window_end_str": format_timestamp(win_end),
             "text": best_cand["text"],
             "hook_title": hook_title,
             "relevance_score": min(1.0, 0.70 + (score / 300.0)),
@@ -184,6 +220,55 @@ def extract_comment_highlights(
     # Sort descending by virality score
     scored_clusters.sort(key=lambda x: x["virality_score"], reverse=True)
     return scored_clusters[:max_clips]
+
+
+def extract_comment_candidate_windows(
+    comments: List[Dict[str, Any]],
+    duration_seconds: float = 0.0,
+    window_seconds: int = 60,
+    lead_in_seconds: int = 3,
+    max_clips: int = 10,
+    **kwargs: Any,
+) -> List[Dict[str, Any]]:
+    """Extract candidate video windows (default 1 minute) around top comment timestamp clusters.
+
+    Returns candidate ranges with 3s lead-in and 60s total window, formatted
+    for direct video section download and downstream LLM refinement.
+    """
+    highlights = extract_comment_highlights(
+        comments,
+        duration_seconds=duration_seconds,
+        clip_length=kwargs.get("clip_length", "auto"),
+        max_clips=max_clips,
+        **kwargs,
+    )
+    if not highlights:
+        return []
+
+    windows = []
+    for h in highlights:
+        w_start = int(h.get("window_start", max(0, h["anchor_timestamp"] - lead_in_seconds)))
+        w_end = int(h.get("window_end", min(int(duration_seconds) if duration_seconds > 0 else 86400, w_start + window_seconds)))
+        windows.append({
+            "start_time": format_timestamp(w_start),
+            "end_time": format_timestamp(w_end),
+            "start_seconds": w_start,
+            "end_seconds": w_end,
+            "window_start": w_start,
+            "window_end": w_end,
+            "window_start_str": format_timestamp(w_start),
+            "window_end_str": format_timestamp(w_end),
+            "source_ranges": [(w_start, w_end)],
+            "anchor_timestamp": h.get("anchor_timestamp", h["start_seconds"]),
+            "anchor_time_str": h.get("anchor_time_str", h["start_time"]),
+            "text": h["text"],
+            "hook_title": h["hook_title"],
+            "virality_score": h["virality_score"],
+            "relevance_score": h["relevance_score"],
+            "reasoning": h["reasoning"],
+            "detection_source": "comment",
+        })
+    return windows
 
 
 def analyze_chat_replay_spikes(
@@ -326,7 +411,7 @@ def analyze_chat_replay_spikes(
 def fetch_youtube_comments(
     url: str,
     task_id: Optional[str] = None,
-    max_comments: int = 150,
+    max_comments: int = 300,
 ) -> List[Dict[str, Any]]:
     """Fetch video comments using yt-dlp with task-specific cookies if available."""
     import yt_dlp

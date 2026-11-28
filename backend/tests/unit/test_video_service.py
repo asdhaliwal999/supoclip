@@ -420,6 +420,8 @@ async def test_process_video_complete_skips_duration_limit_when_self_hosted(
     monkeypatch.setattr(VideoService, "_drop_static_segments", staticmethod(lambda _src, segs: segs))
     monkeypatch.setattr(VideoService, "_refine_segment_openings", staticmethod(lambda s, *_: s))
     monkeypatch.setattr(video_service_module, "cached_full_media", lambda *_a, **_k: None)
+    monkeypatch.setattr(video_service_module, "audio_first_configured", lambda *_a, **_k: False)
+    monkeypatch.setattr(video_service_module, "proxy_configured", lambda *_a, **_k: False)
 
     async def threaded(func, *args, **kwargs):
         return func(*args, **kwargs) if func == VideoService._drop_static_segments else None

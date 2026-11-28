@@ -6,6 +6,8 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-28
 
+- **Fixed:** In the Studio Editor, clicking "Apply to all clips" for caption positioning or styling now updates drafts and caption metadata across all clips instantly instead of queueing heavy video preparation, repeated source downloads, and scene layout analysis for every clip in the task. ([#599](https://github.com/FujiwaraChoki/supoclip/pull/599))
+- **Improved:** Comment-driven clipping anchors clips directly to viewer timestamps across multi-hour videos with a 3-second lead-in so visual/gameplay actions are never clipped. It downloads compact 1-minute video sections and uses Gemini to pick clean sentence ends around 30+ seconds and generate viral hook titles without extra YouTube requests. ([#598](https://github.com/FujiwaraChoki/supoclip/pull/598))
 - **Improved:** Clip generation renders roughly 3× faster end-to-end with the same visual quality. Rendering now bounds encoder threads to prevent CPU contention, avoids redundant re-encoding on 720p plans, runs caption detection and layout checks in parallel, and renders multiple clips of a video at the same time. ([#597](https://github.com/FujiwaraChoki/supoclip/pull/597))
 
 ## 2026-11-27

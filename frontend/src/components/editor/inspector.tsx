@@ -424,7 +424,8 @@ export function Inspector({
                   onClick={async () => {
                     setApplying(true);
                     try {
-                      await applyAll(doc.captions);
+                      const effectiveY = Math.max(0.1, Math.min(0.9, Number(((doc.captions.y + placement.y + rowShift)).toFixed(4))));
+                      await applyAll({ ...doc.captions, y: effectiveY });
                     } finally {
                       setApplying(false);
                     }

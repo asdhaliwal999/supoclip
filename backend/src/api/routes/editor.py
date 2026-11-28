@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...analytics import capture_clip_export
 from ...database import get_db
-from ...editor_document import EditDocument, RevisionConflict, document_fx_on, turns_fx_on
+from ...editor_document import CaptionStyle, EditDocument, RevisionConflict, document_fx_on, turns_fx_on
 from ...feature_flags import DYNAMIC_EDITS, client_platform, is_enabled as feature_enabled
 from ...editor_state import (
     get_store,
@@ -548,6 +548,62 @@ async def export_file(
         filename=filename,
         headers={"Cache-Control": "private, no-store"},
     )
+
+
+@router.post("/{task_id}/editor/captions/apply-all")
+async def apply_all_captions(
+    task_id: str, request: Request, db: AsyncSession = Depends(get_db)
+):
+    """Apply caption styling to all clips in the project without triggering full media preparation."""
+    service = TaskService(db)
+    task = await _require_task_owner(request, service, db, task_id)
+    payload = await _read_json_object(request)
+    raw_style = payload.get("style") or payload.get("captions") or payload
+    current_clip_id = payload.get("current_clip_id")
+    try:
+        style = CaptionStyle.model_validate(raw_style)
+    except (ValidationError, ValueError) as exc:
+        raise HTTPException(400, f"Invalid caption style: {exc}")
+
+    style_dict = style.model_dump()
+
+    # 1. Update any existing editor sessions for this task that have a draft (excluding active clip if specified)
+    store = get_store()
+    updated_sessions = await store.apply_caption_style_to_task(
+        task_id, style_dict, exclude_clip_id=current_clip_id
+    )
+
+    # 2. Update caption settings on all clips of this task
+    clips = await service.clip_repo.get_clips_by_task(db, task_id)
+    storage = MediaStorage()
+    for clip in clips:
+        try:
+            metadata_path = await run_in_thread(storage.local_path, clip["file_path"], metadata_only=True)
+            from ...clip_source_map import load_clip_caption_settings, save_clip_caption_settings
+            existing = load_clip_caption_settings(metadata_path) or {}
+            existing["position_y"] = style.y
+            existing["position_is_center"] = True
+            existing["font_size"] = style.size
+            existing["caption_style"] = style_dict
+            await run_in_thread(save_clip_caption_settings, metadata_path, existing)
+        except Exception:
+            logging.getLogger(__name__).warning("Could not update caption settings for clip %s", clip.get("id"), exc_info=True)
+
+    # 3. Update task-level settings for consistency
+    try:
+        await service.task_repo.update_task_settings(
+            db,
+            task_id,
+            font_family=style.font,
+            font_size=style.size,
+            font_color=style.color,
+            caption_template=style.template,
+        )
+        await db.commit()
+    except Exception:
+        pass
+
+    return {"status": "ok", "updated_sessions": updated_sessions, "total_clips": len(clips)}
 
 
 @router.post("/{task_id}/editor/combine", status_code=202)

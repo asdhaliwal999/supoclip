@@ -1463,18 +1463,22 @@ def frame_changes(input_path: Path) -> Tuple[List[float], np.ndarray]:
 
     One tiny full-rate decode; ``precise_cuts`` reads the edits from it.
     """
-    with tempfile.NamedTemporaryFile(suffix=".log") as log:
+    with tempfile.NamedTemporaryFile(suffix=".log", delete=False) as log:
+        log_path = Path(log.name)
+    try:
         command = [
             "ffmpeg", "-v", "info", "-nostdin", "-an", "-sn", "-i", str(input_path),
             "-vf", f"scale={CUT_PROBE_W}:{CUT_PROBE_H},format=gray,showinfo",
             # One output frame per decoded frame, so frames and times pair up.
             "-fps_mode", "passthrough", "-f", "rawvideo", "-",
         ]
-        with open(log.name, "wb") as errors:
+        with open(log_path, "wb") as errors:
             proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=errors, timeout=300)
         if proc.returncode != 0:
             raise RuntimeError("cut probe decode failed")
-        times = [float(m) for m in re.findall(rb"pts_time:\s*(-?[\d.]+)", Path(log.name).read_bytes())]
+        times = [float(m) for m in re.findall(rb"pts_time:\s*(-?[\d.]+)", log_path.read_bytes())]
+    finally:
+        log_path.unlink(missing_ok=True)
     size = CUT_PROBE_W * CUT_PROBE_H
     count = min(len(times), len(proc.stdout) // size)
     frames = np.frombuffer(proc.stdout[: count * size], np.uint8).reshape(count, size)

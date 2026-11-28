@@ -646,6 +646,8 @@ def _resolve_apify_quality(url: str, requested: Optional[str] = None) -> str:
     quality = config.apify_youtube_default_quality
     if requested and int(requested) < int(quality):
         quality = requested
+    if getattr(config, "youtube_max_height", None):
+        quality = str(min(int(quality), int(config.youtube_max_height)))
     if int(quality) <= int(APIFY_LONG_VIDEO_MAX_QUALITY):
         return quality
 

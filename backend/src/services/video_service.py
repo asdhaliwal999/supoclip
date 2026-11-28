@@ -92,8 +92,10 @@ from ..media.common import hook_title_window
 from ..media.crowd_signals import (
     fetch_youtube_comments,
     extract_comment_highlights,
+    extract_comment_candidate_windows,
     fetch_youtube_live_chat,
     analyze_chat_replay_spikes,
+    format_timestamp,
 )
 from ..media.fx_chain import FxRenderInput
 from ..broll import BRollSession, broll_configured, broll_overlays_for, plan_clip_broll
@@ -105,6 +107,7 @@ from ..clip_source_map import (
 from ..ai import (
     get_most_relevant_parts_by_transcript,
     max_final_clips_for_duration,
+    refine_comment_highlight_with_llm,
     short_source_speech_bounds,
 )
 from ..clip_openings import OPENING_HOOK_PENALTY, opening_text_issue, review_opening
@@ -1954,6 +1957,8 @@ class VideoService:
         analyze_transcript: bool = True,
         analyze_comments: bool = False,
         analyze_chat: bool = False,
+        source_duration: Optional[float] = None,
+        prefetched_comments: Optional[list] = None,
     ) -> tuple[Any, List[Dict[str, Any]], int, bool]:
         """Pick standalone highlights: (analysis, ranked segments with reserve, clip limit, final plan).
 
@@ -2126,7 +2131,7 @@ class VideoService:
 
         crowd_segments: List[Dict[str, Any]] = []
         if not prepared_segments and url and (analyze_comments or analyze_chat):
-            video_duration_sec = float(file_duration or 0.0)
+            video_duration_sec = float(source_duration or file_duration or 0.0)
             if video_duration_sec <= 0:
                 try:
                     video_duration_sec = float(VideoService._get_file_duration(video_path) or 0.0)
@@ -2141,7 +2146,7 @@ class VideoService:
                         await progress_callback(
                             52, "Analyzing comments for timestamp highlights...", "processing"
                         )
-                    comments = await run_in_thread(
+                    comments = prefetched_comments or await run_in_thread(
                         fetch_youtube_comments, url, task_id
                     )
                     if comments:
@@ -2153,25 +2158,83 @@ class VideoService:
                         )
                         for cm in c_moments:
                             sample = cm.get("text", "")
+                            start_time = str(cm.get("start_time", "00:00"))
+                            end_time = str(cm.get("end_time", "00:30"))
+                            hook_title = str(cm.get("hook_title", "💬 Top Comment Highlight"))
+                            reasoning = str(cm.get("reasoning", "Viewer comment timestamp highlight"))
+                            virality_score = int(cm.get("virality_score", 85))
+                            hook_score = 88
+                            hook_type = str(cm.get("hook_type", "Viewer Favorite"))
+
+                            if transcript and cm.get("anchor_time_str"):
+                                try:
+                                    anchor_sec = float(cm.get("anchor_timestamp", 0))
+                                    lead_in = 3.0
+                                    fixed_start_sec = max(0.0, anchor_sec - lead_in)
+                                    fixed_start_time = format_timestamp(fixed_start_sec)
+                                    w_end = min(video_duration_sec, fixed_start_sec + 60.0)
+                                    window_tx = ""
+                                    if transcript_data:
+                                        window_tx = get_transcript_text_in_range(transcript_data, fixed_start_sec, w_end)
+                                    if not window_tx:
+                                        window_tx = transcript
+
+                                    refined = await refine_comment_highlight_with_llm(
+                                        window_tx,
+                                        sample,
+                                        str(cm.get("anchor_time_str", "00:00")),
+                                        fixed_start_time=fixed_start_time,
+                                        clip_length=clip_length,
+                                        custom_gemini_api_key=gemini_api_key,
+                                    )
+                                    if refined:
+                                        # Start time is anchored to the comment timestamp with 3s lead-in
+                                        start_time = fixed_start_time
+                                        # Ensure clip duration is around 30+ seconds (bounded within window)
+                                        try:
+                                            cand_end_sec = parse_timestamp_to_seconds(refined.end_time)
+                                            if cand_end_sec >= fixed_start_sec + 25.0 and cand_end_sec <= fixed_start_sec + 60.0:
+                                                end_time = refined.end_time
+                                            else:
+                                                end_time = format_timestamp(min(video_duration_sec, fixed_start_sec + 35.0))
+                                        except Exception:
+                                            end_time = format_timestamp(min(video_duration_sec, fixed_start_sec + 35.0))
+
+                                        hook_title = refined.hook_title
+                                        reasoning = refined.reasoning
+                                        virality_score = refined.virality_score
+                                        hook_score = refined.hook_score
+                                        hook_type = refined.hook_type
+                                        logger.info(
+                                            "AI refined comment highlight '%s' -> %s to %s ('%s')",
+                                            cm.get("anchor_time_str"),
+                                            start_time,
+                                            end_time,
+                                            hook_title,
+                                        )
+                                except Exception as exc:
+                                    logger.warning("Could not refine comment highlight with AI: %s", exc)
+
                             crowd_segments.append(
                                 {
-                                    "start_time": str(cm.get("start_time", "00:00")),
-                                    "end_time": str(cm.get("end_time", "00:30")),
+                                    "start_time": start_time,
+                                    "end_time": end_time,
                                     "relevance_score": float(cm.get("relevance_score", 0.9)),
-                                    "reasoning": str(cm.get("reasoning", "Viewer comment timestamp highlight")),
-                                    "hook_title": str(cm.get("hook_title", "💬 Top Comment Highlight")),
-                                    "virality_score": int(cm.get("virality_score", 85)),
-                                    "hook_score": 88,
+                                    "reasoning": reasoning,
+                                    "hook_title": hook_title,
+                                    "virality_score": virality_score,
+                                    "hook_score": hook_score,
                                     "engagement_score": 92,
                                     "value_score": 85,
                                     "shareability_score": 88,
                                     "detection_source": "comment",
-                                    "hook_type": str(cm.get("hook_type", "Viewer Favorite")),
+                                    "hook_type": hook_type,
                                     "text": sample,
                                     "workflow_meta": {
                                         "detection_source": "comment",
                                         "sample_comment": sample,
-                                        "hook_title": cm.get("hook_title"),
+                                        "hook_title": hook_title,
+                                        "anchor_timestamp": cm.get("anchor_timestamp"),
                                     },
                                 }
                             )
@@ -2265,6 +2328,17 @@ class VideoService:
             segments_json = segments_json[: min(24, max(1, clip_limit) * 2)]
 
         if not segments_json:
+            if not analyze_transcript and (analyze_comments or analyze_chat):
+                if analyze_chat and not analyze_comments:
+                    msg = "No live chat replay was found for this video (the creator may have disabled chat replay, or YouTube stripped it after the stream ended)."
+                elif analyze_comments and not analyze_chat:
+                    msg = "No viewer timestamp comments were found for this video."
+                else:
+                    msg = "No live chat replay or viewer timestamp comments were found for this video."
+                raise Exception(
+                    f"{msg} Please enable 'Analyze Transcript' to find highlights from spoken audio, or try a stream that has an active live chat replay."
+                )
+
             logger.warning(
                 "AI analysis selected no segments; using fallback clip window"
             )
@@ -2345,6 +2419,7 @@ class VideoService:
         audio_first = False
         checkpoint = dict(checkpoint or {})
         range_dir: Optional[Path] = None
+        comment_candidate_windows: list[dict[str, Any]] = []
         if source_range is not None:
             range_dir = Path(get_config().temp_dir) / "source-ranges" / f"{task_id or 'job'}-{uuid.uuid4().hex[:12]}"
             range_dir.mkdir(parents=True, exist_ok=True)
@@ -2377,6 +2452,9 @@ class VideoService:
             if progress_callback:
                 await progress_callback(10, "Downloading video...", "processing")
 
+            source_duration: Optional[float] = None
+            prefetched_comments: Optional[list] = None
+
             if source_type == "youtube":
                 job_budget = ByteBudget(
                     getattr(runtime_config, "youtube_download_max_bytes", 2_000_000_000)
@@ -2395,7 +2473,6 @@ class VideoService:
                 except TimeoutError:
                     video_info = None
                     logger.warning("YouTube metadata timed out; trying saved media and download providers")
-                source_duration = None
                 if video_info and video_info.get("age_restricted") and not (task_id and get_cookie_file_path(task_id)):
                     # No download provider can play these without a signed-in
                     # adult account; fail before paying for fallback attempts.
@@ -2415,9 +2492,67 @@ class VideoService:
                     await run_in_thread(cached_full_media, video_id, download_quality)
                     if video_id else None
                 )
+                analyze_transcript = (
+                    workflow_spec.options.analyze_transcript if workflow_spec is not None else True
+                )
+                analyze_comments = (
+                    workflow_spec.options.analyze_comments if workflow_spec is not None else True
+                )
+                analyze_chat = (
+                    workflow_spec.options.analyze_chat if workflow_spec is not None else True
+                )
+
+                comment_candidate_windows: list[dict[str, Any]] = []
+                if not analyze_transcript and analyze_comments and video_id and not cached_full and source_range is None:
+                    try:
+                        if progress_callback:
+                            await progress_callback(12, "Checking comments for timestamps...", "processing")
+                        prefetched_comments = await run_in_thread(fetch_youtube_comments, url, task_id)
+                        comments = prefetched_comments
+                        if comments:
+                            requested_clips = workflow_spec.setting("max_clips") if workflow_spec is not None else 10
+                            comment_candidate_windows = extract_comment_candidate_windows(
+                                comments,
+                                duration_seconds=float(source_duration or 86400.0),
+                                window_seconds=60,
+                                lead_in_seconds=3,
+                                max_clips=requested_clips or 10,
+                            )
+                    except Exception as exc:
+                        logger.warning("Could not pre-fetch comments for candidate windows: %s", exc)
+                        comment_candidate_windows = []
+
+                if comment_candidate_windows:
+                    if progress_callback:
+                        await progress_callback(15, "Downloading 1-minute highlight sections...", "processing")
+                    window_segments = [
+                        {
+                            "start_time": cw["start_time"],
+                            "end_time": cw["end_time"],
+                            "source_ranges": cw.get("source_ranges") or [
+                                (
+                                    cw.get("window_start", cw.get("start_seconds", 0)),
+                                    cw.get("window_end", cw.get("end_seconds", 60)),
+                                )
+                            ],
+                        }
+                        for cw in comment_candidate_windows
+                    ]
+                    video_path = await run_download_in_thread(
+                        materialize_clip_source,
+                        url,
+                        video_id,
+                        window_segments,
+                        task_id=task_id,
+                        budget=job_budget,
+                        duration=float(source_duration) if source_duration else None,
+                        quality=download_quality,
+                        progress_callback=progress_callback,
+                    )
+                    audio_first = False
                 # Audio first when proxy or audio_first is configured and we do not
                 # already have the full source cached. Uploads never reach here.
-                if source_range is not None and (proxy_configured(runtime_config) or audio_first_configured(runtime_config)) and video_id and not cached_full:
+                elif source_range is not None and (proxy_configured(runtime_config) or audio_first_configured(runtime_config)) and video_id and not cached_full:
                     # Only the picked part's audio crosses the proxy. When it
                     # can't be fetched, the full-file chain below is the fallback.
                     try:
@@ -2588,18 +2723,20 @@ class VideoService:
             # Database text alone cannot recreate timed captions or cleanup.
             # Repair older caches whose word-timing sidecar was removed.
 
-            if analyze_transcript:
+            if analyze_transcript or (not transcript and comment_candidate_windows):
                 needs_word_timings = (
                     bool(transcript)
                     and getattr(runtime_config, "transcription_provider", "assemblyai") != "youtube_captions"
                     and not (load_cached_transcript_data(video_path) or {}).get("words")
                 )
                 if not transcript or needs_word_timings:
+                    if comment_candidate_windows and not analyze_transcript and progress_callback:
+                        await progress_callback(35, "Transcribing 1-minute highlight sections...", "processing")
                     transcript = await VideoService.generate_transcript(
                         video_path,
                         processing_mode=processing_mode,
                         # YouTube's own captions cover the whole video, not the part.
-                        source_url=url if source_type == "youtube" and source_range is None else None,
+                        source_url=url if source_type == "youtube" and source_range is None and analyze_transcript else None,
                     )
                     if checkpoint.get("analysis") or checkpoint.get("workflow_final"):
                         # Never combine new word timings with an old clip plan.
@@ -2615,7 +2752,7 @@ class VideoService:
             # can fail. The DB copy also repairs an absent word-timing sidecar.
             await save_checkpoint({
                 "transcript": transcript,
-                "transcript_data": await run_in_thread(load_cached_transcript_data, video_path) if analyze_transcript else None,
+                "transcript_data": await run_in_thread(load_cached_transcript_data, video_path) if (analyze_transcript or comment_candidate_windows) else None,
             })
 
             # Preserve paid word timings before any analysis/cancellation path.
@@ -2652,6 +2789,8 @@ class VideoService:
                     analyze_transcript=analyze_transcript,
                     analyze_comments=analyze_comments,
                     analyze_chat=analyze_chat,
+                    source_duration=source_duration,
+                    prefetched_comments=prefetched_comments,
                     **({"instructions": instructions} if instructions else {}),
                     **({"max_clips": requested_clips} if requested_clips is not None else {}),
                     **({"gemini_api_key": user_gemini_key} if user_gemini_key else {}),

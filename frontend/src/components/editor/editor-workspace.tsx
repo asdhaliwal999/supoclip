@@ -208,16 +208,10 @@ export function EditorWorkspace({
   const applyAll = async (style: CaptionStyle) => {
     try {
       await editor.save();
-      for (const c of clips) {
-        if (c.id === clip.id) continue;
-        const url = `/api/tasks/${taskId}/clips/${c.id}/editor`,
-          state = await readyEditor(url);
-        await editorRequest(url, "PATCH", {
-          basis: state.basis,
-          revision: state.draft.revision,
-          document: { ...state.draft.document, captions: style },
-        });
-      }
+      await editorRequest(`/api/tasks/${taskId}/editor/captions/apply-all`, "POST", {
+        style,
+        current_clip_id: clip.id,
+      });
       toast.success(t("workspace.styleApplied"));
     } catch (e) {
       toast.error(editorMessage(t, (e as Error).message));

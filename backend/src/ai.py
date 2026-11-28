@@ -7,6 +7,7 @@ from typing import List, Dict, Any, Optional, Literal
 import asyncio
 import logging
 import math
+import os
 import random
 import re
 
@@ -36,14 +37,14 @@ IDEAL_CLIP_MAX_SECONDS = 50
 MIN_ACCEPTED_CLIP_SECONDS = 15
 MAX_ACCEPTED_CLIP_SECONDS = 60
 TRANSCRIPT_ANALYSIS_CACHE_VERSION = "windowed-rerank-v6"
-TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS = 3
+TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS = 5
 TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS = 600
 # Long transcripts are analysed in overlapping windows so every part of the
 # source gets the model's full attention; candidates are then reranked together.
 ANALYSIS_WINDOW_SECONDS = 12 * 60
 ANALYSIS_WINDOW_OVERLAP_SECONDS = 2 * 60
 ANALYSIS_SINGLE_WINDOW_MAX_SECONDS = 15 * 60
-ANALYSIS_WINDOW_CONCURRENCY = 3
+ANALYSIS_WINDOW_CONCURRENCY = int(os.getenv("AI_CONCURRENCY", "2"))
 ANALYSIS_WINDOW_SEGMENT_TARGET = "3-5"
 # Wall-clock budget for all windows together. Each window additionally keeps
 # its own TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS budget once it starts running.
@@ -1471,25 +1472,32 @@ async def _run_transcript_analysis(
                 except Exception as error:
                     if not _is_transient_model_error(error):
                         raise
+                    status = getattr(error, "status_code", None)
                     if attempt == TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS:
                         logger.error(
                             "AI analysis unavailable after %s attempts (%s, HTTP status %s)",
                             attempt,
                             type(error).__name__,
-                            getattr(error, "status_code", None),
+                            status,
                         )
                         raise RuntimeError(
                             "The AI analysis service is temporarily unavailable after "
                             "several attempts. Please try again shortly."
                         ) from None
 
-                    delay = 5 * 2 ** (attempt - 1) + random.uniform(0, 1)
+                    # If rate-limited (HTTP 429), back off progressively (10s, 20s, 40s, 60s)
+                    # to allow the provider's 60-second rate-limit window to reset.
+                    if status == 429:
+                        delay = min(60.0, 10.0 * (2 ** (attempt - 1)) + random.uniform(1.0, 3.0))
+                    else:
+                        delay = 5 * 2 ** (attempt - 1) + random.uniform(0, 1)
+
                     # Do not log provider bodies: they may contain transcript data.
                     logger.warning(
                         "Temporary AI analysis failure (%s, HTTP status %s); "
                         "retrying attempt %s/%s in %.1fs",
                         type(error).__name__,
-                        getattr(error, "status_code", None),
+                        status,
                         attempt + 1,
                         TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS,
                         delay,
@@ -1778,7 +1786,9 @@ async def _analyze_transcript_windows(
     """
     semaphore = asyncio.Semaphore(ANALYSIS_WINDOW_CONCURRENCY)
 
-    async def run_window(window: Dict[str, Any]) -> TranscriptAnalysis:
+    async def run_window(index: int, window: Dict[str, Any]) -> TranscriptAnalysis:
+        if index > 0:
+            await asyncio.sleep(min(1.0 * index, 4.0))
         async with semaphore:
             prompt = build_transcript_analysis_prompt(
                 transcript=window["transcript"],
@@ -1793,7 +1803,7 @@ async def _analyze_transcript_windows(
             result = await _run_transcript_analysis(agent, prompt)
             return result.output
 
-    tasks = [asyncio.create_task(run_window(window)) for window in windows]
+    tasks = [asyncio.create_task(run_window(i, window)) for i, window in enumerate(windows)]
     try:
         _, pending = await asyncio.wait(tasks, timeout=ANALYSIS_TOTAL_TIMEOUT_SECONDS)
     except asyncio.CancelledError:
@@ -2201,3 +2211,84 @@ async def get_most_relevant_parts_by_transcript(
 def get_most_relevant_parts_sync(transcript: str) -> TranscriptAnalysis:
     """Synchronous wrapper for the async function."""
     return asyncio.run(get_most_relevant_parts_by_transcript(transcript))
+
+
+class RefinedCommentHighlight(BaseModel):
+    """LLM-refined clip boundaries and viral title for a comment highlight moment."""
+
+    start_time: str = Field(description="MM:SS or HH:MM:SS start of the clip (anchored to the fixed start time).")
+    end_time: str = Field(description="MM:SS or HH:MM:SS end of the clip around 30+ seconds after start_time on a clean sentence or thought conclusion.")
+    hook_title: str = Field(description="Punchy, engaging hook title (3-8 words, no emojis, no quotes) inspired by the comment and transcript.")
+    reasoning: str = Field(default="Viewer comment highlight refined with AI sentence alignment", description="Why this clip boundary works best.")
+    virality_score: int = Field(default=88, ge=0, le=100)
+    hook_score: int = Field(default=90, ge=0, le=100)
+    hook_type: str = Field(default="Viewer Favorite")
+
+
+async def refine_comment_highlight_with_llm(
+    transcript: str,
+    comment_text: str,
+    anchor_timestamp_str: str,
+    fixed_start_time: Optional[str] = None,
+    clip_length: str = "auto",
+    *,
+    custom_gemini_api_key: Optional[str] = None,
+) -> Optional[RefinedCommentHighlight]:
+    """Refine a comment timestamp moment using Gemini/LLM to find clean end boundaries and a viral title.
+
+    - The clip start time is anchored to fixed_start_time (comment timestamp - 3s lead-in) so in-game
+      visuals, actions, and reactions bookmarked by viewers are never cut off.
+    - Inspects the transcript of the 1-minute window to choose an optimal end_time around 30+ seconds.
+    - Crafts a high-CTR hook title inspired by the viewer comment and the spoken content.
+    """
+    if not transcript or not transcript.strip():
+        return None
+
+    runtime_config = get_config()
+    orig_google_key = os.environ.get("GOOGLE_API_KEY")
+    if custom_gemini_api_key:
+        os.environ["GOOGLE_API_KEY"] = custom_gemini_api_key
+
+    bounds = clip_duration(clip_length)
+    start_str = fixed_start_time or anchor_timestamp_str
+    prompt = (
+        f"You are an expert short-form video editor.\n"
+        f"A viewer posted a highlight timestamp in the YouTube comments:\n"
+        f"- Highlight timestamp: {anchor_timestamp_str}\n"
+        f"- Viewer comment: \"{comment_text}\"\n"
+        f"- Fixed clip start time: {start_str} (anchored with a 3-second lead-in for in-game visuals/action)\n\n"
+        f"Here is the timestamped transcript of the 1-minute window starting at {start_str}:\n"
+        f"{transcript}\n\n"
+        f"Instructions:\n"
+        f"1. The clip START TIME is FIXED at {start_str}. Set start_time=\"{start_str}\". DO NOT shift or delay the start time, as the viewer's comment points to in-game visuals and actions at this moment.\n"
+        f"2. Select the ideal END TIME for the clip:\n"
+        f"   - Clip duration must be around 30+ seconds (between 30s and 55s after {start_str}, prefer {bounds.ideal_minimum}-{bounds.ideal_maximum}s if within range).\n"
+        f"   - If dialogue is present, end on the conclusion of a sentence or complete thought (never cut off mid-word or mid-sentence).\n"
+        f"   - If dialogue ends earlier or is sparse, choose an end time ~35-45s after start.\n"
+        f"3. Craft a viral, click-worthy hook title (3-8 words, Title Case, no emojis, no hashtags, no quotes) inspired by the comment and transcript.\n"
+        f"4. Return valid JSON matching the schema with start_time=\"{start_str}\", end_time, and hook_title."
+    )
+
+    try:
+        agent = Agent[None, RefinedCommentHighlight](
+            model=_build_transcript_model(runtime_config),
+            output_type=NativeOutput(RefinedCommentHighlight, strict=True)
+            if _uses_native_output(runtime_config.llm)
+            else RefinedCommentHighlight,
+            output_retries=2,
+        )
+        result = await agent.run(prompt)
+        return result.output
+    except Exception as exc:
+        logger.warning(
+            "AI comment refinement failed (%s: %s); using mathematical bounds",
+            type(exc).__name__,
+            exc,
+        )
+        return None
+    finally:
+        if custom_gemini_api_key:
+            if orig_google_key is not None:
+                os.environ["GOOGLE_API_KEY"] = orig_google_key
+            else:
+                os.environ.pop("GOOGLE_API_KEY", None)

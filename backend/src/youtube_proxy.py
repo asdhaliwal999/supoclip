@@ -275,12 +275,21 @@ def audio_first_configured(config=None) -> bool:
 def capped_height(value: int | None = None, config=None) -> int:
     """Never request above 1080p. Lower env values are honored."""
     runtime = trial_config(config or get_config())
-    raw = runtime.youtube_max_height if value is None else value
     try:
-        height = int(raw)
+        env_cap = int(getattr(runtime, "youtube_max_height", 1080))
     except (TypeError, ValueError):
-        height = 1080
-    return max(144, min(height, 1080))
+        env_cap = 1080
+    env_cap = max(144, min(env_cap, 1080))
+
+    if value is None:
+        return env_cap
+
+    try:
+        req_height = int(value)
+    except (TypeError, ValueError):
+        return env_cap
+
+    return max(144, min(req_height, env_cap))
 
 
 def video_format_selector(height: int | None = None) -> str:

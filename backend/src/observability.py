@@ -175,7 +175,12 @@ def configure_logging() -> None:
     logs_dir = Path("logs")
     logs_dir.mkdir(parents=True, exist_ok=True)
 
-    log_level_name = os.getenv("LOG_LEVEL", "INFO").upper()
+    service = os.getenv("SUPOCLIP_SERVICE", SERVICE_NAME)
+    cron_level_env = os.getenv("CRON_LOG_LEVEL")
+    if service == "cron-worker" and cron_level_env:
+        log_level_name = cron_level_env.strip().upper()
+    else:
+        log_level_name = os.getenv("LOG_LEVEL", "INFO").upper()
     log_level = getattr(logging, log_level_name, logging.INFO)
 
     root_logger = logging.getLogger()

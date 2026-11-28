@@ -18,6 +18,7 @@ worker on another machine sets ``EMBED_CRON_WORKER=0`` and keeps its own disk
 tidy with ``maintain_local_scratch``.
 """
 
+import logging
 import os
 
 os.environ["SUPOCLIP_SERVICE"] = "cron-worker"
@@ -39,6 +40,12 @@ from .tasks import (  # noqa: E402
 
 configure_logging()
 
+cron_level_env = os.getenv("CRON_LOG_LEVEL")
+if cron_level_env:
+    _level = getattr(logging, cron_level_env.strip().upper(), logging.WARNING)
+    logging.getLogger("arq").setLevel(_level)
+    logging.getLogger("arq.worker").setLevel(_level)
+
 CRON_QUEUE_NAME = "supoclip_cron"
 
 
@@ -48,12 +55,25 @@ def scheduled(coroutine, **kwargs):
     return cron(coroutine, name=name, job_id=name, unique=True, **kwargs)
 
 
+async def on_cron_startup(ctx: dict) -> None:
+    await on_arq_startup(ctx)
+    cron_level = os.getenv("CRON_LOG_LEVEL")
+    if cron_level:
+        level = getattr(logging, cron_level.strip().upper(), logging.WARNING)
+        root = logging.getLogger()
+        root.setLevel(level)
+        for handler in root.handlers:
+            handler.setLevel(level)
+        for name in ("arq", "arq.worker", "src"):
+            logging.getLogger(name).setLevel(level)
+
+
 class CronWorkerSettings:
     config = Config()
     functions = []
     queue_name = CRON_QUEUE_NAME
     redis_settings = arq_redis_settings(config)
-    on_startup = on_arq_startup
+    on_startup = on_cron_startup
     max_jobs = 4
     max_tries = 1
     job_timeout = 3600

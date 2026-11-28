@@ -4,6 +4,7 @@ from src.media.crowd_signals import (
     parse_timestamp_seconds,
     clean_comment_title,
     extract_comment_highlights,
+    extract_comment_candidate_windows,
     analyze_chat_replay_spikes,
 )
 
@@ -120,4 +121,206 @@ def test_extract_comment_highlights_kwargs_and_structure():
         assert isinstance(h["virality_score"], int)
         assert isinstance(h["relevance_score"], float)
         assert h["detection_source"] == "comment"
+
+
+def test_extract_comment_candidate_windows():
+    comments = [
+        {"text": "05:00 the funniest part 😂", "like_count": 80},
+        {"text": "20:30 insane ending 🔥", "like_count": 120},
+    ]
+
+    windows = extract_comment_candidate_windows(
+        comments,
+        duration_seconds=1800,
+        window_seconds=60,
+        lead_in_seconds=3,
+    )
+    assert len(windows) == 2
+
+    # First is 20:30 (1230s) -> window should be 1230 - 3 = 1227s (20:27) to 1227 + 60 = 1287s (21:27)
+    top = windows[0]
+    assert top["start_seconds"] == 1227
+    assert top["end_seconds"] == 1287
+    assert top["window_start"] == 1227
+    assert top["window_end"] == 1287
+    assert top["start_time"] == "20:27"
+    assert top["end_time"] == "21:27"
+    assert top["anchor_timestamp"] == 1230
+    assert top["source_ranges"] == [(1227, 1287)]
+
+    # Second is 05:00 (300s) -> window should be 300 - 3 = 297s (04:57) to 297 + 60 = 357s (05:57)
+    second = windows[1]
+    assert second["start_seconds"] == 297
+    assert second["end_seconds"] == 357
+    assert second["window_start"] == 297
+    assert second["window_end"] == 357
+    assert second["start_time"] == "04:57"
+    assert second["end_time"] == "05:57"
+    assert second["anchor_timestamp"] == 300
+    assert second["source_ranges"] == [(297, 357)]
+
+
+@pytest.mark.asyncio
+async def test_refine_comment_highlight_with_llm(monkeypatch):
+    from src.ai import RefinedCommentHighlight, refine_comment_highlight_with_llm
+
+    # Empty transcript returns None
+    assert await refine_comment_highlight_with_llm("", "great clip", "01:23") is None
+
+    # Mock agent run
+    mock_refined = RefinedCommentHighlight(
+        start_time="01:20",
+        end_time="01:55",
+        hook_title="Unbelievable Play That Shocked Everyone",
+        reasoning="Captures clean sentence start and ending",
+        virality_score=94,
+    )
+
+    class MockResult:
+        output = mock_refined
+
+    class MockAgent:
+        async def run(self, prompt):
+            return MockResult()
+
+    class MockAgentClass:
+        def __getitem__(self, item):
+            return self
+
+        def __call__(self, *args, **kwargs):
+            return MockAgent()
+
+    monkeypatch.setattr("src.ai.Agent", MockAgentClass())
+
+    result = await refine_comment_highlight_with_llm(
+        "[01:00 - 02:30] some speech",
+        "bro was not ready for this 😂",
+        "01:23",
+        fixed_start_time="01:20",
+    )
+    assert result is not None
+    assert result.start_time == "01:20"
+    assert result.end_time == "01:55"
+    assert result.hook_title == "Unbelievable Play That Shocked Everyone"
+    assert result.virality_score == 94
+
+
+@pytest.mark.asyncio
+async def test_select_highlight_segments_comment_refinement(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from src.services.video_service import VideoService
+    from src.ai import RefinedCommentHighlight
+
+    video_path = tmp_path / "test.mp4"
+    video_path.write_bytes(b"dummy")
+
+    mock_comments = [
+        {"text": "01:23 amazing scene", "like_count": 50},
+    ]
+    monkeypatch.setattr("src.services.video_service.fetch_youtube_comments", lambda *args, **kwargs: mock_comments)
+
+    async def fake_thread(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr("src.services.video_service.run_in_thread", fake_thread)
+
+    mock_refined = RefinedCommentHighlight(
+        start_time="01:20",
+        end_time="01:55",
+        hook_title="Amazing Scene Caught Live",
+        reasoning="Good boundary",
+        virality_score=90,
+    )
+    monkeypatch.setattr(
+        "src.services.video_service.refine_comment_highlight_with_llm",
+        AsyncMock(return_value=mock_refined),
+    )
+
+    async def save_cp(data):
+        pass
+
+    config = SimpleNamespace(max_clips=10, clip_duration=30, fast_mode_max_clips=4)
+
+    relevant_parts, segments, clip_limit, final_plan = await VideoService._select_highlight_segments(
+        video_path=video_path,
+        transcript="[01:00 - 02:00] Some transcript text here.",
+        cached_analysis_json=None,
+        performance_context=None,
+        clip_length="auto",
+        processing_mode="fast",
+        file_duration=300.0,
+        progress_callback=None,
+        should_cancel=None,
+        runtime_config=config,
+        checkpoint={},
+        save_checkpoint=save_cp,
+        url="https://youtube.com/watch?v=12345",
+        analyze_transcript=False,
+        analyze_comments=True,
+        analyze_chat=False,
+    )
+
+    assert len(segments) == 1
+    assert segments[0]["start_time"] == "01:20"
+    assert segments[0]["end_time"] == "01:55"
+    assert segments[0]["hook_title"] == "Amazing Scene Caught Live"
+
+
+def test_comment_timestamps_multi_hour():
+    comments = [
+        {"text": "02:42:58 this boss fight was legendary", "like_count": 80},
+        {"text": "1h 30m unexpected twist happened", "like_count": 45},
+        {"text": "75:20 intense car chase scene", "like_count": 60},
+        {"text": "03:28:52 emotional ending speech", "like_count": 95},
+    ]
+
+    # Full video duration is 4 hours (14400s)
+    highlights = extract_comment_highlights(comments, duration_seconds=14400.0, clip_length="auto")
+    assert len(highlights) == 4
+
+    anchors = [h["anchor_timestamp"] for h in highlights]
+    # 03:28:52 = 3*3600 + 28*60 + 52 = 12532
+    assert 12532 in anchors
+    # 02:42:58 = 2*3600 + 42*60 + 58 = 9778
+    assert 9778 in anchors
+    # 75:20 = 75*60 + 20 = 4520
+    assert 4520 in anchors
+    # 1h 30m = 3600 + 1800 = 5400
+    assert 5400 in anchors
+
+    # Also test extract_comment_candidate_windows
+    windows = extract_comment_candidate_windows(
+        comments,
+        duration_seconds=14400.0,
+        window_seconds=60,
+        lead_in_seconds=3,
+        max_clips=10,
+    )
+    assert len(windows) == 4
+    for w in windows:
+        assert w["end_seconds"] - w["start_seconds"] <= 60
+        assert w["window_end"] > w["window_start"]
+
+
+def test_comment_clustering_uses_least_timestamp():
+    comments = [
+        {"text": "09:20 The punchline killed me 😂", "like_count": 50},
+        {"text": "09:00 watch how he sets up the joke", "like_count": 5},
+    ]
+
+    highlights = extract_comment_highlights(comments, duration_seconds=1200, clip_length="auto")
+    assert len(highlights) == 1
+
+    hl = highlights[0]
+    # Anchor must be the least (earliest) timestamp: 9:00 = 540s (not averaged to 552s, not 560s)
+    assert hl["anchor_timestamp"] == 540
+    assert hl["anchor_time_str"] == "09:00"
+    # Hook title must still come from the most-liked comment
+    assert "punchline killed me" in hl["hook_title"].lower()
+    # Start time has 3s lead-in: 540 - 3 = 537s -> 08:57
+    assert hl["start_seconds"] == 537
+    assert hl["start_time"] == "08:57"
+
+
 

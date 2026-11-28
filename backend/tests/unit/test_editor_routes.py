@@ -16,8 +16,8 @@ async def client(tmp_path, monkeypatch, editor_store):
     task = {"id": "task", "user_id": "owner", "status": "completed"}
     clip = {"id": "clip", "task_id": "task", "filename": "clip.mp4", "file_path": str(tmp_path / "clip.mp4")}
     service = SimpleNamespace(
-        task_repo=SimpleNamespace(get_task_by_id=AsyncMock(return_value=task)),
-        clip_repo=SimpleNamespace(get_clip_by_id=AsyncMock(return_value=clip)),
+        task_repo=SimpleNamespace(get_task_by_id=AsyncMock(return_value=task), update_task_settings=AsyncMock()),
+        clip_repo=SimpleNamespace(get_clip_by_id=AsyncMock(return_value=clip), get_clips_by_task=AsyncMock(return_value=[clip])),
         config=SimpleNamespace(temp_dir=str(tmp_path)),
     )
     monkeypatch.setattr(editor, "TaskService", lambda db: service)
@@ -328,3 +328,56 @@ async def test_a_truncated_session_is_reported(client, editor_store, monkeypatch
 
     monkeypatch.setattr(clip_source_map, "load_clip_source_ranges", lambda _path: [(0.0, 2.0)])
     assert "sourceIncomplete" not in (await http.get("/tasks/task/clips/clip/editor")).json()
+
+
+async def test_apply_all_captions(client, editor_store, tmp_path):
+    http, service, doc, directory = client
+    # Prepare a second clip in the editor
+    clip2_doc = EditDocument.model_validate({"segments": [{"id": "two", "start": 0, "end": 2}]}).model_dump()
+    key2 = editor_key("task", "clip2", "clip2.mp4")
+    clip2_path = tmp_path / "clip2.mp4"
+    clip2_path.write_bytes(b"dummy")
+    clip2 = {"id": "clip2", "task_id": "task", "filename": "clip2.mp4", "file_path": str(clip2_path)}
+    service.clip_repo.get_clips_by_task.return_value = [
+        {"id": "clip", "task_id": "task", "filename": "clip.mp4", "file_path": str(tmp_path / "clip.mp4")},
+        clip2,
+    ]
+    await editor_store.finish_prepare(key2, "task", "clip2", "clip2.mp4", {"status": "ready", "duration": 2}, clip2_doc)
+
+    caption_payload = {
+        "style": {
+            "enabled": True,
+            "font": "TikTokSans-Bold",
+            "size": 60,
+            "color": "#FF0000",
+            "accent": "#00FF00",
+            "y": 0.45,
+            "background": False,
+            "wordsPerLine": 3,
+            "karaoke": True,
+            "uppercase": True,
+            "template": "default",
+        },
+        "current_clip_id": "clip",
+    }
+
+    res = await http.post("/tasks/task/editor/captions/apply-all", json=caption_payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "ok"
+    assert data["updated_sessions"] == 1  # Only clip2 updated, clip was excluded
+
+    # Verify clip2 draft captions were updated
+    clip2_session = await editor_store.load(key2)
+    assert clip2_session["draft"]["document"]["captions"]["y"] == 0.45
+    assert clip2_session["draft"]["document"]["captions"]["color"] == "#FF0000"
+
+    # Verify clip2 sidecar settings were written
+    from src.clip_source_map import load_clip_caption_settings
+    settings = load_clip_caption_settings(clip2_path)
+    assert settings is not None
+    assert settings["position_y"] == 0.45
+    assert settings["caption_style"]["font"] == "TikTokSans-Bold"
+
+    # Verify task settings were updated
+    service.task_repo.update_task_settings.assert_awaited()
