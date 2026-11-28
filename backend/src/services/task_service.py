@@ -724,16 +724,17 @@ class TaskService(ClipEditingMixin):
             normalized_cleanup_settings = normalize_clip_cleanup_settings(
                 **(cleanup_settings or {})
             )
-            workflow_kwargs: Dict[str, Any] = {}
+            workflow_kwargs: Dict[str, Any] = {
+                "workflow_spec": spec,
+                "cleanup_settings": normalized_cleanup_settings,
+            }
             if not spec.legacy:
-                workflow_kwargs = {
-                    "workflow_spec": spec,
+                workflow_kwargs.update({
                     "plan_cache": _ProcessingPlanCache(
                         self.cache_repo, self.db, url, source_type, session_lock
                     ),
                     "outline_cache_key": outline_cache_key,
-                    "cleanup_settings": normalized_cleanup_settings,
-                }
+                })
 
             pipeline_start = perf_counter()
             result = await self.video_service.process_video_complete(

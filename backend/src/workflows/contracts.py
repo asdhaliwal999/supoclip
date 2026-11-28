@@ -113,7 +113,14 @@ class WorkflowSpec:
     @property
     def legacy(self) -> bool:
         """Highlights without instructions or settings: the original pipeline."""
-        return self.workflow == "highlights" and not self.options.instructions and not self.options.advanced
+        return (
+            self.workflow == "highlights"
+            and not self.options.instructions
+            and not self.options.advanced
+            and self.options.analyze_transcript
+            and self.options.analyze_comments
+            and self.options.analyze_chat
+        )
 
     def setting(self, key: str) -> Optional[SettingValue]:
         """The creator's value for an advanced setting, else its default."""
@@ -145,6 +152,12 @@ class WorkflowSpec:
         # Absent when nothing is set, so plans cached before settings existed stay valid.
         if self.options.advanced:
             payload["advanced"] = self.options.advanced
+        if not self.options.analyze_transcript:
+            payload["analyze_transcript"] = False
+        if not self.options.analyze_comments:
+            payload["analyze_comments"] = False
+        if not self.options.analyze_chat:
+            payload["analyze_chat"] = False
         return _sha256(_canonical_json(payload))
 
 

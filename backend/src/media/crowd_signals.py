@@ -85,18 +85,24 @@ def clean_comment_title(comment_text: str, max_chars: int = 60) -> str:
 
 def extract_comment_highlights(
     comments: List[Dict[str, Any]],
-    duration_seconds: float,
+    duration_seconds: float = 0.0,
     clip_length: str = "auto",
     max_clips: int = 10,
+    **kwargs: Any,
 ) -> List[Dict[str, Any]]:
     """Mine candidate highlight clips from video comments containing timestamps.
 
     Ranks by like count, repetition frequency, and surrounding enthusiasm.
     """
-    if not comments or duration_seconds <= 0:
+    if not comments:
         return []
 
+    if duration_seconds <= 0:
+        duration_seconds = float(kwargs.get("duration") or kwargs.get("total_duration") or 86400.0)
+
     target_duration = _target_clip_seconds(clip_length)
+    if "clip_duration_seconds" in kwargs and kwargs["clip_duration_seconds"]:
+        target_duration = int(kwargs["clip_duration_seconds"])
     candidates: List[Dict[str, Any]] = []
 
     for comment in comments:
@@ -182,19 +188,25 @@ def extract_comment_highlights(
 
 def analyze_chat_replay_spikes(
     chat_events: List[Dict[str, Any]],
-    duration_seconds: float,
+    duration_seconds: float = 0.0,
     clip_length: str = "auto",
     bucket_seconds: int = 10,
     max_clips: int = 10,
+    **kwargs: Any,
 ) -> List[Dict[str, Any]]:
     """Detect excitement and emotion spikes from live chat replay events.
 
     Categorizes spikes into Funny, Hype, or Emotional based on emoji clustering.
     """
-    if not chat_events or duration_seconds <= 0:
+    if not chat_events:
         return []
 
+    if duration_seconds <= 0:
+        duration_seconds = float(kwargs.get("duration") or kwargs.get("total_duration") or 86400.0)
+
     target_duration = _target_clip_seconds(clip_length)
+    if "clip_duration_seconds" in kwargs and kwargs["clip_duration_seconds"]:
+        target_duration = int(kwargs["clip_duration_seconds"])
     num_buckets = int(math.ceil(duration_seconds / bucket_seconds)) + 1
 
     bucket_counts = [0] * num_buckets

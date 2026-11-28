@@ -2126,11 +2126,14 @@ class VideoService:
 
         crowd_segments: List[Dict[str, Any]] = []
         if not prepared_segments and url and (analyze_comments or analyze_chat):
-            target_dur = float(
-                runtime_config.clip_duration
-                if clip_length == "auto"
-                else clip_duration(clip_length).ideal_minimum
-            )
+            video_duration_sec = float(file_duration or 0.0)
+            if video_duration_sec <= 0:
+                try:
+                    video_duration_sec = float(VideoService._get_file_duration(video_path) or 0.0)
+                except Exception:
+                    pass
+            if video_duration_sec <= 0:
+                video_duration_sec = 86400.0
 
             if analyze_comments:
                 try:
@@ -2143,33 +2146,32 @@ class VideoService:
                     )
                     if comments:
                         c_moments = extract_comment_highlights(
-                            comments, clip_duration_seconds=target_dur
+                            comments,
+                            duration_seconds=video_duration_sec,
+                            clip_length=clip_length,
+                            max_clips=max_clips or 10,
                         )
                         for cm in c_moments:
-                            s_sec = float(cm["start_time"])
-                            e_sec = float(cm["end_time"])
-                            sample = cm.get("sample_comment", "")
-                            short_sample = (
-                                (sample[:55] + "...") if len(sample) > 55 else sample
-                            )
+                            sample = cm.get("text", "")
                             crowd_segments.append(
                                 {
-                                    "start_time": seconds_to_mmss(int(round(s_sec))),
-                                    "end_time": seconds_to_mmss(int(round(e_sec))),
-                                    "relevance_score": cm.get("relevance_score", 0.9),
-                                    "reasoning": f"Viewer comment timestamp highlight ({cm.get('mentions_count', 1)} mentions, {cm.get('likes', 0)} likes): \"{sample}\"",
-                                    "hook_title": f"💬 Top Comment: {short_sample}" if short_sample else "💬 Top Comment Highlight",
-                                    "virality_score": min(95, max(65, int(cm.get("relevance_score", 0.9) * 100))),
+                                    "start_time": str(cm.get("start_time", "00:00")),
+                                    "end_time": str(cm.get("end_time", "00:30")),
+                                    "relevance_score": float(cm.get("relevance_score", 0.9)),
+                                    "reasoning": str(cm.get("reasoning", "Viewer comment timestamp highlight")),
+                                    "hook_title": str(cm.get("hook_title", "💬 Top Comment Highlight")),
+                                    "virality_score": int(cm.get("virality_score", 85)),
                                     "hook_score": 88,
                                     "engagement_score": 92,
                                     "value_score": 85,
                                     "shareability_score": 88,
                                     "detection_source": "comment",
+                                    "hook_type": str(cm.get("hook_type", "Viewer Favorite")),
+                                    "text": sample,
                                     "workflow_meta": {
                                         "detection_source": "comment",
-                                        "mentions": cm.get("mentions_count", 1),
-                                        "likes": cm.get("likes", 0),
                                         "sample_comment": sample,
+                                        "hook_title": cm.get("hook_title"),
                                     },
                                 }
                             )
@@ -2187,34 +2189,30 @@ class VideoService:
                     )
                     if chat_events:
                         chat_spikes = analyze_chat_replay_spikes(
-                            chat_events, clip_duration_seconds=target_dur
+                            chat_events,
+                            duration_seconds=video_duration_sec,
+                            clip_length=clip_length,
+                            max_clips=max_clips or 10,
                         )
                         for cs in chat_spikes:
-                            s_sec = float(cs["start_time"])
-                            e_sec = float(cs["end_time"])
-                            mood = cs.get("dominant_mood", "hype")
-                            emojis = cs.get("emojis", [])
-                            emojis_str = " ".join(emojis)
-                            sample_msg = cs.get("sample_message", "")
                             crowd_segments.append(
                                 {
-                                    "start_time": seconds_to_mmss(int(round(s_sec))),
-                                    "end_time": seconds_to_mmss(int(round(e_sec))),
-                                    "relevance_score": cs.get("relevance_score", 0.9),
-                                    "reasoning": f"Live chat reaction spike ({mood}, {cs.get('chat_count', 0)} msgs): \"{sample_msg}\"",
-                                    "hook_title": f"🔥 Chat ({mood.capitalize()}): {emojis_str}" if emojis_str else f"🔥 Chat {mood.capitalize()} Spike",
-                                    "virality_score": min(95, max(65, int(cs.get("relevance_score", 0.9) * 100))),
+                                    "start_time": str(cs.get("start_time", "00:00")),
+                                    "end_time": str(cs.get("end_time", "00:30")),
+                                    "relevance_score": float(cs.get("relevance_score", 0.9)),
+                                    "reasoning": str(cs.get("reasoning", "Live chat reaction spike")),
+                                    "hook_title": str(cs.get("hook_title", "🔥 Chat Spike")),
+                                    "virality_score": int(cs.get("virality_score", 88)),
                                     "hook_score": 90,
                                     "engagement_score": 95,
                                     "value_score": 85,
                                     "shareability_score": 90,
                                     "detection_source": "chat",
+                                    "hook_type": str(cs.get("hook_type", "Chat Reaction")),
+                                    "text": str(cs.get("text", "")),
                                     "workflow_meta": {
                                         "detection_source": "chat",
-                                        "dominant_mood": mood,
-                                        "chat_count": cs.get("chat_count", 0),
-                                        "sample_message": sample_msg,
-                                        "emojis": emojis,
+                                        "hook_title": cs.get("hook_title"),
                                     },
                                 }
                             )

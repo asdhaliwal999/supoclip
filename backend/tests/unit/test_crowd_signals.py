@@ -102,3 +102,22 @@ def test_workflow_options_crowd_signals():
     assert options_json["analyze_comments"] is False
     assert options_json["analyze_chat"] is False
 
+
+def test_extract_comment_highlights_kwargs_and_structure():
+    comments = [
+        {"text": "01:15 funny scene!", "like_count": 10},
+        {"text": "05:30 best moment ever 🔥", "likes": 50},
+    ]
+    # Test tolerance for clip_duration_seconds and zero duration_seconds
+    highlights = extract_comment_highlights(
+        comments,
+        clip_duration_seconds=30,
+    )
+    assert len(highlights) == 2
+    for h in highlights:
+        assert isinstance(h["start_time"], str)
+        assert isinstance(h["end_time"], str)
+        assert isinstance(h["virality_score"], int)
+        assert isinstance(h["relevance_score"], float)
+        assert h["detection_source"] == "comment"
+
