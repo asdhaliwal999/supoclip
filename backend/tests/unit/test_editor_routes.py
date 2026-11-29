@@ -381,3 +381,58 @@ async def test_apply_all_captions(client, editor_store, tmp_path):
 
     # Verify task settings were updated
     service.task_repo.update_task_settings.assert_awaited()
+
+
+async def test_draft_accepts_layout_boxes_with_flip_x(client):
+    http, service, doc, directory = client
+    doc_with_boxes = {
+        **doc,
+        "framing": {
+            "aspect": "vertical",
+            "fit": "custom",
+            "zoom": 1.0,
+            "x": 0.5,
+            "y": 0.5,
+            "layoutTemplate": "pip_2_facecam",
+            "boxes": [
+                {
+                    "id": "box-main",
+                    "name": "Main",
+                    "x": 0.0,
+                    "y": 0.0,
+                    "w": 1.0,
+                    "h": 1.0,
+                    "outX": 0.0,
+                    "outY": 0.0,
+                    "outW": 1.0,
+                    "outH": 1.0,
+                    "fit": "cover",
+                    "flipX": False,
+                },
+                {
+                    "id": "box-cam-tl",
+                    "name": "Facecam Left",
+                    "x": 0.05,
+                    "y": 0.1,
+                    "w": 0.35,
+                    "h": 0.5,
+                    "outX": 0.04,
+                    "outY": 0.05,
+                    "outW": 0.32,
+                    "outH": 0.22,
+                    "fit": "cover",
+                    "flipX": True,
+                },
+            ],
+        },
+    }
+    res = await http.patch(
+        "/tasks/task/clips/clip/editor",
+        json={"basis": "clip.mp4", "revision": 0, "document": doc_with_boxes},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    saved_boxes = data["document"]["framing"]["boxes"]
+    assert len(saved_boxes) == 2
+    assert saved_boxes[0]["flipX"] is False
+    assert saved_boxes[1]["flipX"] is True

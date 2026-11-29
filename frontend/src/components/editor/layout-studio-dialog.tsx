@@ -3,22 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
-  Columns2,
   Columns3,
-  Copy,
+  FlipHorizontal,
   Grid2X2,
-  Layers,
   Maximize2,
   Move,
   Pause,
-  PictureInPicture2,
   Play,
   Plus,
-  RotateCcw,
-  Sliders,
   SplitSquareVertical,
   Trash2,
-  Video,
 } from "lucide-react";
 import {
   Dialog,
@@ -257,6 +251,12 @@ export function LayoutStudioDialog({
           ctx.beginPath();
           ctx.rect(dx, dy, dw, dh);
           ctx.clip();
+
+          if (box.flipX) {
+            ctx.translate(dx + dw / 2, dy + dh / 2);
+            ctx.scale(-1, 1);
+            ctx.translate(-(dx + dw / 2), -(dy + dh / 2));
+          }
 
           let drawn = false;
           if (hasVideo) {
@@ -588,6 +588,9 @@ export function LayoutStudioDialog({
                     >
                       <span className="size-1.5 rounded-full bg-white animate-pulse" />
                       <span>{box.name}</span>
+                      {box.flipX && (
+                        <span className="ml-0.5 px-1 py-0.2 bg-black/40 rounded text-[9px] font-mono tracking-tight">⇄ Flip</span>
+                      )}
                     </div>
 
                     {/* Center Crosshair for dragging */}
@@ -717,6 +720,9 @@ export function LayoutStudioDialog({
                   >
                     <span className="size-2 rounded-full" style={{ backgroundColor: color }} />
                     <span>{b.name}</span>
+                    {b.flipX && (
+                      <span className="text-[9px] px-1 py-0.2 rounded bg-muted-foreground/20 font-mono">⇄</span>
+                    )}
                   </button>
                 );
               })}
@@ -737,21 +743,39 @@ export function LayoutStudioDialog({
                   Frame Settings: {selectedBox.name}
                 </span>
               </div>
-              {boxes.length > 1 && (
+              <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant={selectedBox.flipX ? "default" : "outline"}
                   size="sm"
-                  onClick={() => removeBox(selectedBox.id)}
-                  className="h-7 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 gap-1"
+                  onClick={() => updateBox(selectedBox.id, { flipX: !selectedBox.flipX })}
+                  className={cn(
+                    "h-7 text-xs gap-1.5 transition-colors",
+                    selectedBox.flipX
+                      ? "bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
+                      : "border-border bg-background text-foreground hover:bg-accent"
+                  )}
+                  title="Toggle horizontal flip (mirror on X-axis) for this frame"
                 >
-                  <Trash2 className="size-3.5" />
-                  Remove Frame
+                  <FlipHorizontal className="size-3.5" />
+                  <span>Flip X {selectedBox.flipX ? "(On)" : ""}</span>
                 </Button>
-              )}
+                {boxes.length > 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => removeBox(selectedBox.id)}
+                    className="h-7 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 gap-1"
+                  >
+                    <Trash2 className="size-3.5" />
+                    Remove Frame
+                  </Button>
+                )}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-center pt-1">
               {/* Box Name & Common Presets */}
               <div className="space-y-1.5">
                 <Label className="text-xs text-muted-foreground">Frame Label</Label>
@@ -812,6 +836,34 @@ export function LayoutStudioDialog({
                 />
                 <p className="text-[10px] text-muted-foreground">
                   Position from top of output screen
+                </p>
+              </div>
+
+              {/* Flip on X-axis (Horizontal Mirror) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <Label className="text-xs">Flip on X-Axis</Label>
+                  <span className="tabular-nums text-foreground font-medium text-[11px]">
+                    {selectedBox.flipX ? "Flipped" : "Normal"}
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant={selectedBox.flipX ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => updateBox(selectedBox.id, { flipX: !selectedBox.flipX })}
+                  className={cn(
+                    "w-full h-8 text-xs gap-2 font-medium transition-colors",
+                    selectedBox.flipX
+                      ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                      : "border-border bg-background text-foreground hover:bg-accent"
+                  )}
+                >
+                  <FlipHorizontal className="size-3.5" />
+                  <span>{selectedBox.flipX ? "Mirrored (X-Axis)" : "Flip Horizontal"}</span>
+                </Button>
+                <p className="text-[10px] text-muted-foreground">
+                  Mirror video horizontally in this frame
                 </p>
               </div>
             </div>

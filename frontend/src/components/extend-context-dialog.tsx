@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, ArrowRight, Clock, Film, Loader2, Maximize2, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Film, Loader2, Maximize2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -147,7 +147,7 @@ export function ExtendContextDialog({
             Include Footage Before & After
           </DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            Create an expanded copy of this clip with extra footage from the original video. Your original clip stays untouched.
+            Create an expanded copy of {clipTitle ? `"${clipTitle}"` : "this clip"} with extra footage from the original video. Your original clip stays untouched.
           </DialogDescription>
         </DialogHeader>
 

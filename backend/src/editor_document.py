@@ -91,6 +91,7 @@ class LayoutBox(Model):
     outH: float = Field(default=1.0, gt=0.0, le=1.0)
     fit: Literal["cover", "contain"] = "cover"
     color: Optional[str] = Field(default=None, max_length=30)
+    flipX: bool = Field(default=False)
 
 
 class Framing(Model):
@@ -1001,7 +1002,8 @@ def render_document(
             ow = max(2, int(round(b.outW * width)) // 2 * 2)
             oh = max(2, int(round(b.outH * height)) // 2 * 2)
             ox, oy = int(round(b.outX * width)), int(round(b.outY * height))
-            geometry = f"crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh},pad={width}:{height}:{ox}:{oy}:black,setsar=1"
+            flip_filter = ",hflip" if getattr(b, "flipX", False) else ""
+            geometry = f"crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh}{flip_filter},pad={width}:{height}:{ox}:{oy}:black,setsar=1"
         else:
             geometry = ""
     else:
@@ -1106,8 +1108,9 @@ def render_document(
             ch = max(2, int(round(b.h * sh)) // 2 * 2)
             ow = max(2, int(round(b.outW * width)) // 2 * 2)
             oh = max(2, int(round(b.outH * height)) // 2 * 2)
+            flip_filter = ",hflip" if getattr(b, "flipX", False) else ""
             split_parts.append(
-                f"[vbox{i}]crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh},setsar=1[pbox{i}]"
+                f"[vbox{i}]crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh}{flip_filter},setsar=1[pbox{i}]"
             )
         b0 = framing.boxes[0]
         ox0, oy0 = int(round(b0.outX * width)), int(round(b0.outY * height))

@@ -7,6 +7,7 @@ import {
   Captions,
   Clapperboard,
   Crop,
+  FlipHorizontal,
   Highlighter,
   Info,
   LayoutGrid,
@@ -1006,6 +1007,36 @@ export function Inspector({
                             }), `box-y-${b.id}`);
                           }}
                         />
+
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                            <FlipHorizontal className="size-3" />
+                            Flip on X-axis
+                          </span>
+                          <Button
+                            size="sm"
+                            type="button"
+                            variant={b.flipX ? "default" : "outline"}
+                            className={cn(
+                              "h-6 px-2 text-[10px] gap-1",
+                              b.flipX ? "bg-emerald-600 hover:bg-emerald-500 text-white" : ""
+                            )}
+                            onClick={() => {
+                              update((d) => ({
+                                ...d,
+                                framing: {
+                                  ...d.framing,
+                                  boxes: (d.framing.boxes ?? []).map((box) =>
+                                    box.id === b.id ? { ...box, flipX: !box.flipX } : box
+                                  ),
+                                },
+                              }), `box-flip-${b.id}`);
+                            }}
+                          >
+                            <FlipHorizontal className="size-2.5" />
+                            {b.flipX ? "Flipped" : "Normal"}
+                          </Button>
+                        </div>
                       </div>
                     ))}
                   </div>

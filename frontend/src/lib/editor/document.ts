@@ -80,6 +80,7 @@ export interface LayoutBox {
   outH: number;
   fit?: "cover" | "contain";
   color?: string;
+  flipX?: boolean;
 }
 
 export interface Framing {
@@ -861,6 +862,7 @@ export const LAYOUT_TEMPLATES: readonly LayoutTemplateSpec[] = [
   { id: "solo", name: "Solo", description: "Single framed camera / speaker crop", boxCount: 1 },
   { id: "pip_tr", name: "PiP Top-Right", description: "Full main with floating facecam in top-right", boxCount: 2 },
   { id: "pip_tl", name: "PiP Top-Left", description: "Full main with floating facecam in top-left", boxCount: 2 },
+  { id: "pip_2_facecam", name: "PiP 2 Facecam", description: "Full main with floating facecams in top-left & top-right", boxCount: 3 },
   { id: "pip_br", name: "PiP Bottom-Right", description: "Full main with floating facecam in bottom-right", boxCount: 2 },
   { id: "side", name: "Side by Side", description: "2 vertical split columns", boxCount: 2 },
   { id: "quad", name: "Quad (2×2)", description: "4-camera equal grid", boxCount: 4 },
@@ -1099,6 +1101,51 @@ export function createLayoutTemplateBoxes(templateId: string): LayoutBox[] {
           outH: 0.22,
           fit: "cover",
           color: BOX_COLORS[0],
+        },
+      ];
+    case "pip_2_facecam":
+      return [
+        {
+          id: "box-main",
+          name: "Main",
+          x: 0.0,
+          y: 0.0,
+          w: 1.0,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 1.0,
+          outH: 1.0,
+          fit: "cover",
+          color: BOX_COLORS[2],
+        },
+        {
+          id: "box-cam-tl",
+          name: "Facecam Left",
+          x: 0.05,
+          y: 0.1,
+          w: 0.35,
+          h: 0.5,
+          outX: 0.04,
+          outY: 0.05,
+          outW: 0.32,
+          outH: 0.22,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+        {
+          id: "box-cam-tr",
+          name: "Facecam Right",
+          x: 0.6,
+          y: 0.1,
+          w: 0.35,
+          h: 0.5,
+          outX: 0.64,
+          outY: 0.05,
+          outW: 0.32,
+          outH: 0.22,
+          fit: "cover",
+          color: BOX_COLORS[1],
         },
       ];
     case "pip_br":

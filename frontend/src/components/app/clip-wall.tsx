@@ -7,7 +7,6 @@ import {
   Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, Maximize2, MessageSquare,
   Play, Scissors, Share2, Star, Trash2, TrendingUp,
 } from "lucide-react";
-import { toast } from "sonner";
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
 import DynamicVideoPlayer from "@/components/dynamic-video-player";
 import { TranscriptPreview } from "@/components/transcript-preview";

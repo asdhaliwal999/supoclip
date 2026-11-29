@@ -13,6 +13,8 @@ import {
   setCaptionVisualSize,
   renderSegments,
   splitSegment,
+  createLayoutTemplateBoxes,
+  LAYOUT_TEMPLATES,
 } from "./document";
 import { draft } from "./document.test-fixture";
 
@@ -142,5 +144,40 @@ describe("non-destructive edits", () => {
     expect(activeWordIndex(group, 0.9)).toBe(0);
     expect(activeWordIndex(group, 1)).toBe(1);
     expect(activeWordIndex(group, 2.4)).toBe(2);
+  });
+  it("provides pip_2_facecam template combining top-left and top-right facecams with full main", () => {
+    const tmpl = LAYOUT_TEMPLATES.find((t) => t.id === "pip_2_facecam");
+    expect(tmpl).toBeDefined();
+    expect(tmpl?.name).toBe("PiP 2 Facecam");
+    expect(tmpl?.boxCount).toBe(3);
+
+    const boxes = createLayoutTemplateBoxes("pip_2_facecam");
+    expect(boxes).toHaveLength(3);
+
+    const [main, camTL, camTR] = boxes;
+    // Main background
+    expect(main.id).toBe("box-main");
+    expect(main.outX).toBe(0.0);
+    expect(main.outY).toBe(0.0);
+    expect(main.outW).toBe(1.0);
+    expect(main.outH).toBe(1.0);
+
+    // Facecam Top-Left
+    expect(camTL.id).toBe("box-cam-tl");
+    expect(camTL.outX).toBe(0.04);
+    expect(camTL.outY).toBe(0.05);
+    expect(camTL.outW).toBe(0.32);
+    expect(camTL.outH).toBe(0.22);
+
+    // Facecam Top-Right
+    expect(camTR.id).toBe("box-cam-tr");
+    expect(camTR.outX).toBe(0.64);
+    expect(camTR.outY).toBe(0.05);
+    expect(camTR.outW).toBe(0.32);
+    expect(camTR.outH).toBe(0.22);
+
+    // flipX property can be toggled
+    camTL.flipX = true;
+    expect(camTL.flipX).toBe(true);
   });
 });

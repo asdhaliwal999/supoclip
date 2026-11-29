@@ -303,6 +303,11 @@ export function drawEditorFrame(
         ctx.beginPath();
         ctx.rect(dx, dy, dw, dh);
         ctx.clip();
+        if (box.flipX) {
+          ctx.translate(dx + dw / 2, dy + dh / 2);
+          ctx.scale(-1, 1);
+          ctx.translate(-(dx + dw / 2), -(dy + dh / 2));
+        }
         draw(
           { x: rx, y: ry, width: rw, height: rh },
           ctx,
@@ -319,6 +324,11 @@ export function drawEditorFrame(
         ctx.beginPath();
         ctx.rect(dx, dy, dw, dh);
         ctx.clip();
+        if (box.flipX) {
+          ctx.translate(dx + dw / 2, dy + dh / 2);
+          ctx.scale(-1, 1);
+          ctx.translate(-(dx + dw / 2), -(dy + dh / 2));
+        }
         draw(
           { x: dx, y: dy, width: dw, height: dh },
           ctx,
@@ -455,6 +465,11 @@ function drawBase(ctx: CanvasRenderingContext2D, f: FrameSources) {
         ctx.beginPath();
         ctx.rect(dx, dy, dw, dh);
         ctx.clip();
+        if (box.flipX) {
+          ctx.translate(dx + dw / 2, dy + dh / 2);
+          ctx.scale(-1, 1);
+          ctx.translate(-(dx + dw / 2), -(dy + dh / 2));
+        }
         f.draw(
           { x: rx, y: ry, width: rw, height: rh },
           ctx,
@@ -471,6 +486,11 @@ function drawBase(ctx: CanvasRenderingContext2D, f: FrameSources) {
         ctx.beginPath();
         ctx.rect(dx, dy, dw, dh);
         ctx.clip();
+        if (box.flipX) {
+          ctx.translate(dx + dw / 2, dy + dh / 2);
+          ctx.scale(-1, 1);
+          ctx.translate(-(dx + dw / 2), -(dy + dh / 2));
+        }
         f.draw(
           { x: dx, y: dy, width: dw, height: dh },
           ctx,
