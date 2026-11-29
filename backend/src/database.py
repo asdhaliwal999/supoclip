@@ -72,8 +72,17 @@ def _build_engine(database_url: str) -> AsyncEngine:
     )
 
 
+def normalize_database_url(url: str) -> str:
+    if url.startswith("postgresql://"):
+        return "postgresql+asyncpg://" + url[len("postgresql://"):]
+    if url.startswith("postgres://"):
+        return "postgresql+asyncpg://" + url[len("postgres://"):]
+    return url
+
+
 def get_database_url() -> str:
-    return _database_url_override or os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    raw = _database_url_override or os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    return normalize_database_url(raw)
 
 
 def configure_database(
