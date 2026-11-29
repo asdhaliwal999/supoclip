@@ -65,12 +65,31 @@ export interface CaptionLook {
   fx?: boolean;
   fxStyle?: FxCaptionTemplate | null;
 }
+export interface LayoutBox {
+  id: string;
+  name: string;
+  /** Normalized source crop rect: 0.0 to 1.0 */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Normalized output positioning in target frame: 0.0 to 1.0 */
+  outX: number;
+  outY: number;
+  outW: number;
+  outH: number;
+  fit?: "cover" | "contain";
+  color?: string;
+}
+
 export interface Framing {
   aspect: "vertical" | "square" | "original";
-  fit: "contain" | "cover" | "auto";
+  fit: "contain" | "cover" | "auto" | "custom";
   zoom: number;
   x: number;
   y: number;
+  layoutTemplate?: string;
+  boxes?: LayoutBox[];
 }
 export interface Effects {
   brightness: number;
@@ -823,5 +842,406 @@ export function censoredMappedWords(doc: EditDocument): CaptionWord[] {
  * an FX render honours the flag: a draft that renders the legacy way keeps its title, as on the server.
  */
 export const hookTitleSuppressed = (doc: EditDocument): boolean => !!doc.fx?.hookTitleSuppressed && documentNeedsFx(doc);
+
+export const BOX_COLORS = ["#10B981", "#3B82F6", "#F59E0B", "#8B5CF6"] as const;
+
+export interface LayoutTemplateSpec {
+  id: string;
+  name: string;
+  description: string;
+  boxCount: number;
+  iconName?: string;
+}
+
+export const LAYOUT_TEMPLATES: readonly LayoutTemplateSpec[] = [
+  { id: "split", name: "Split", description: "Facecam top (35%), Main below (65%)", boxCount: 2 },
+  { id: "dual_split", name: "Dual 9:8 Split", description: "2 speakers 50/50 vertical split", boxCount: 2 },
+  { id: "trio_dual_cam", name: "Dual Cam + Main", description: "2 facecams side-by-side (top 40%), Main below (60%)", boxCount: 3 },
+  { id: "trio_stack", name: "Trio Stack", description: "3 equal vertical panels stacked", boxCount: 3 },
+  { id: "solo", name: "Solo", description: "Single framed camera / speaker crop", boxCount: 1 },
+  { id: "pip_tr", name: "PiP Top-Right", description: "Full main with floating facecam in top-right", boxCount: 2 },
+  { id: "pip_tl", name: "PiP Top-Left", description: "Full main with floating facecam in top-left", boxCount: 2 },
+  { id: "pip_br", name: "PiP Bottom-Right", description: "Full main with floating facecam in bottom-right", boxCount: 2 },
+  { id: "side", name: "Side by Side", description: "2 vertical split columns", boxCount: 2 },
+  { id: "quad", name: "Quad (2×2)", description: "4-camera equal grid", boxCount: 4 },
+  { id: "centered", name: "Centered", description: "Wide 16:9 centered in 9:16 frame", boxCount: 1 },
+  { id: "clip_16_9", name: "16:9 Clip", description: "Preserve original widescreen aspect", boxCount: 1 },
+];
+
+export function createLayoutTemplateBoxes(templateId: string): LayoutBox[] {
+  switch (templateId) {
+    case "solo":
+      return [
+        {
+          id: "box-main",
+          name: "Main",
+          x: 0.28,
+          y: 0.0,
+          w: 0.44,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 1.0,
+          outH: 1.0,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+      ];
+    case "split":
+      return [
+        {
+          id: "box-cam",
+          name: "Top Speaker",
+          x: 0.05,
+          y: 0.08,
+          w: 0.35,
+          h: 0.48,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 1.0,
+          outH: 0.35,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+        {
+          id: "box-main",
+          name: "Bottom Speaker",
+          x: 0.15,
+          y: 0.0,
+          w: 0.7,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.35,
+          outW: 1.0,
+          outH: 0.65,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+      ];
+    case "dual_split":
+      return [
+        {
+          id: "box-top",
+          name: "Top Speaker",
+          x: 0.05,
+          y: 0.1,
+          w: 0.4,
+          h: 0.7,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 1.0,
+          outH: 0.5,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+        {
+          id: "box-bottom",
+          name: "Bottom Speaker",
+          x: 0.55,
+          y: 0.1,
+          w: 0.4,
+          h: 0.7,
+          outX: 0.0,
+          outY: 0.5,
+          outW: 1.0,
+          outH: 0.5,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+      ];
+    case "trio_dual_cam":
+      return [
+        {
+          id: "box-cam1",
+          name: "Facecam 1",
+          x: 0.04,
+          y: 0.1,
+          w: 0.34,
+          h: 0.52,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 0.5,
+          outH: 0.4,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+        {
+          id: "box-cam2",
+          name: "Facecam 2",
+          x: 0.62,
+          y: 0.1,
+          w: 0.34,
+          h: 0.52,
+          outX: 0.5,
+          outY: 0.0,
+          outW: 0.5,
+          outH: 0.4,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+        {
+          id: "box-main",
+          name: "Main",
+          x: 0.1,
+          y: 0.0,
+          w: 0.8,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.4,
+          outW: 1.0,
+          outH: 0.6,
+          fit: "cover",
+          color: BOX_COLORS[2],
+        },
+      ];
+    case "trio_stack":
+      return [
+        {
+          id: "box-top",
+          name: "Facecam 1",
+          x: 0.04,
+          y: 0.1,
+          w: 0.32,
+          h: 0.55,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 1.0,
+          outH: 0.333,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+        {
+          id: "box-mid",
+          name: "Facecam 2",
+          x: 0.64,
+          y: 0.1,
+          w: 0.32,
+          h: 0.55,
+          outX: 0.0,
+          outY: 0.333,
+          outW: 1.0,
+          outH: 0.333,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+        {
+          id: "box-bot",
+          name: "Main",
+          x: 0.15,
+          y: 0.0,
+          w: 0.7,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.666,
+          outW: 1.0,
+          outH: 0.334,
+          fit: "cover",
+          color: BOX_COLORS[2],
+        },
+      ];
+    case "pip_tr":
+      return [
+        {
+          id: "box-main",
+          name: "Main",
+          x: 0.0,
+          y: 0.0,
+          w: 1.0,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 1.0,
+          outH: 1.0,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+        {
+          id: "box-cam",
+          name: "Facecam",
+          x: 0.05,
+          y: 0.1,
+          w: 0.35,
+          h: 0.5,
+          outX: 0.64,
+          outY: 0.05,
+          outW: 0.32,
+          outH: 0.22,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+      ];
+    case "pip_tl":
+      return [
+        {
+          id: "box-main",
+          name: "Main",
+          x: 0.0,
+          y: 0.0,
+          w: 1.0,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 1.0,
+          outH: 1.0,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+        {
+          id: "box-cam",
+          name: "Facecam",
+          x: 0.05,
+          y: 0.1,
+          w: 0.35,
+          h: 0.5,
+          outX: 0.04,
+          outY: 0.05,
+          outW: 0.32,
+          outH: 0.22,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+      ];
+    case "pip_br":
+      return [
+        {
+          id: "box-main",
+          name: "Main",
+          x: 0.0,
+          y: 0.0,
+          w: 1.0,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 1.0,
+          outH: 1.0,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+        {
+          id: "box-cam",
+          name: "Facecam",
+          x: 0.05,
+          y: 0.1,
+          w: 0.35,
+          h: 0.5,
+          outX: 0.64,
+          outY: 0.72,
+          outW: 0.32,
+          outH: 0.22,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+      ];
+    case "side":
+      return [
+        {
+          id: "box-left",
+          name: "Facecam",
+          x: 0.05,
+          y: 0.1,
+          w: 0.4,
+          h: 0.8,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 0.5,
+          outH: 1.0,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+        {
+          id: "box-right",
+          name: "Main",
+          x: 0.5,
+          y: 0.0,
+          w: 0.5,
+          h: 1.0,
+          outX: 0.5,
+          outY: 0.0,
+          outW: 0.5,
+          outH: 1.0,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+      ];
+    case "quad":
+      return [
+        {
+          id: "box-1",
+          name: "Facecam 1",
+          x: 0.05,
+          y: 0.05,
+          w: 0.4,
+          h: 0.45,
+          outX: 0.0,
+          outY: 0.0,
+          outW: 0.5,
+          outH: 0.5,
+          fit: "cover",
+          color: BOX_COLORS[0],
+        },
+        {
+          id: "box-2",
+          name: "Facecam 2",
+          x: 0.55,
+          y: 0.05,
+          w: 0.4,
+          h: 0.45,
+          outX: 0.5,
+          outY: 0.0,
+          outW: 0.5,
+          outH: 0.5,
+          fit: "cover",
+          color: BOX_COLORS[1],
+        },
+        {
+          id: "box-3",
+          name: "Main 1",
+          x: 0.05,
+          y: 0.52,
+          w: 0.4,
+          h: 0.45,
+          outX: 0.0,
+          outY: 0.5,
+          outW: 0.5,
+          outH: 0.5,
+          fit: "cover",
+          color: BOX_COLORS[2],
+        },
+        {
+          id: "box-4",
+          name: "Main 2",
+          x: 0.55,
+          y: 0.52,
+          w: 0.4,
+          h: 0.45,
+          outX: 0.5,
+          outY: 0.5,
+          outW: 0.5,
+          outH: 0.5,
+          fit: "cover",
+          color: BOX_COLORS[3],
+        },
+      ];
+    case "centered":
+    case "clip_16_9":
+    default:
+      return [
+        {
+          id: "box-main",
+          name: "Main",
+          x: 0.0,
+          y: 0.0,
+          w: 1.0,
+          h: 1.0,
+          outX: 0.0,
+          outY: 0.28,
+          outW: 1.0,
+          outH: 0.44,
+          fit: "contain",
+          color: BOX_COLORS[0],
+        },
+      ];
+  }
+}
 
 export { studioScene, type StudioSceneOptions } from "@/lib/fx/studio-scene";

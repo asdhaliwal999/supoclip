@@ -236,7 +236,18 @@ export interface EditorFxFrame {
   reaction?: (cue: ReactionCue) => EditorMediaFrame | null;
 }
 
-type DrawPicture = (rect: ReturnType<typeof frameRect>, target: CanvasRenderingContext2D) => void;
+export interface SourceCrop {
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+}
+
+export type DrawPicture = (
+  rect: ReturnType<typeof frameRect>,
+  target: CanvasRenderingContext2D,
+  sourceCrop?: SourceCrop,
+) => void;
 
 const effectsFilter = (doc: EditDocument, canvasWidth: number) => {
   const fx = doc.effects;
@@ -266,7 +277,47 @@ export function drawEditorFrame(
   ctx.fillRect(0, 0, width, height);
   ctx.save();
   ctx.filter = effectsFilter(doc, width);
-  draw(frameRect(doc.framing, sourceWidth, sourceHeight, width, height), ctx);
+
+  if (doc.framing.fit === "custom" && doc.framing.boxes && doc.framing.boxes.length > 0) {
+    for (const box of doc.framing.boxes) {
+      const sx = Math.max(0, Math.min(1, box.x)) * sourceWidth;
+      const sy = Math.max(0, Math.min(1, box.y)) * sourceHeight;
+      const sw = Math.max(1, Math.min(1 - box.x, box.w)) * sourceWidth;
+      const sh = Math.max(1, Math.min(1 - box.y, box.h)) * sourceHeight;
+      const dx = Math.round(box.outX * width);
+      const dy = Math.round(box.outY * height);
+      const dw = Math.max(1, Math.round(box.outW * width));
+      const dh = Math.max(1, Math.round(box.outH * height));
+
+      let renderX = dx, renderY = dy, renderW = dw, renderH = dh;
+      if (box.fit === "contain") {
+        const scale = Math.min(dw / sw, dh / sh);
+        renderW = Math.round(sw * scale);
+        renderH = Math.round(sh * scale);
+        renderX = dx + Math.round((dw - renderW) / 2);
+        renderY = dy + Math.round((dh - renderH) / 2);
+      } else {
+        const scale = Math.max(dw / sw, dh / sh);
+        renderW = Math.round(sw * scale);
+        renderH = Math.round(sh * scale);
+        renderX = dx + Math.round((dw - renderW) / 2);
+        renderY = dy + Math.round((dh - renderH) / 2);
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(dx, dy, dw, dh);
+      ctx.clip();
+      draw(
+        { x: renderX, y: renderY, width: renderW, height: renderH },
+        ctx,
+        { sx, sy, sw, sh },
+      );
+      ctx.restore();
+    }
+  } else {
+    draw(frameRect(doc.framing, sourceWidth, sourceHeight, width, height), ctx);
+  }
   ctx.restore();
   if (broll && broll.alpha > 0 && broll.width > 0 && broll.height > 0) {
     // Fill the frame (cover), centred, as the export's scale+crop does.

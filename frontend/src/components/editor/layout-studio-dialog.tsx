@@ -1,0 +1,732 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Check,
+  Columns2,
+  Columns3,
+  Copy,
+  Grid2X2,
+  Layers,
+  Maximize2,
+  Move,
+  Pause,
+  PictureInPicture2,
+  Play,
+  Plus,
+  RotateCcw,
+  Sliders,
+  SplitSquareVertical,
+  Trash2,
+  Video,
+} from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Slider } from "@/components/ui/slider";
+import {
+  BOX_COLORS,
+  LAYOUT_TEMPLATES,
+  createLayoutTemplateBoxes,
+  timecode,
+  type EditDocument,
+  type EditorState,
+  type LayoutBox,
+} from "@/lib/editor/document";
+import { cn } from "@/lib/utils";
+
+interface LayoutStudioDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  endpoint: string;
+  doc: EditDocument;
+  asset?: EditorState;
+  update?: (change: (doc: EditDocument) => EditDocument, group?: string) => void;
+  onApply?: (framing: EditDocument["framing"]) => void;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  duration?: number;
+}
+
+const COMMON_NAMES = [
+  "Main",
+  "Facecam 1",
+  "Facecam 2",
+  "Facecam 3",
+  "Top Speaker",
+  "Bottom Speaker",
+  "Gameplay",
+];
+
+export function LayoutStudioDialog({
+  open,
+  onOpenChange,
+  endpoint,
+  doc,
+  asset,
+  update,
+  onApply,
+  sourceWidth = asset?.width ?? 1920,
+  sourceHeight = asset?.height ?? 1080,
+  duration = asset?.duration ?? 30,
+}: LayoutStudioDialogProps) {
+  const [boxes, setBoxes] = useState<LayoutBox[]>(() => {
+    if (doc.framing.boxes && doc.framing.boxes.length > 0) {
+      return doc.framing.boxes.map((b) => ({ ...b }));
+    }
+    return createLayoutTemplateBoxes(doc.framing.layoutTemplate || "split");
+  });
+
+  const [activeTemplate, setActiveTemplate] = useState<string>(
+    doc.framing.layoutTemplate || "split"
+  );
+  const [selectedBoxId, setSelectedBoxId] = useState<string>(
+    () => boxes[0]?.id || "box-1"
+  );
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync initial boxes when dialog opens
+  useEffect(() => {
+    if (open) {
+      if (doc.framing.boxes && doc.framing.boxes.length > 0) {
+        setBoxes(doc.framing.boxes.map((b) => ({ ...b })));
+        setSelectedBoxId(doc.framing.boxes[0].id);
+      } else {
+        const initial = createLayoutTemplateBoxes(doc.framing.layoutTemplate || "split");
+        setBoxes(initial);
+        setSelectedBoxId(initial[0].id);
+      }
+      setPlaying(false);
+      setCurrentTime(0);
+    }
+  }, [open, doc.framing]);
+
+  // Selected box
+  const selectedBox = boxes.find((b) => b.id === selectedBoxId) || boxes[0];
+
+  const updateBox = useCallback((id: string, patch: Partial<LayoutBox>) => {
+    setBoxes((prev) =>
+      prev.map((b) => (b.id === id ? { ...b, ...patch } : b))
+    );
+  }, []);
+
+  const addBox = useCallback(() => {
+    if (boxes.length >= 4) return;
+    const newIdx = boxes.length;
+    const color = BOX_COLORS[newIdx % BOX_COLORS.length];
+    const newBox: LayoutBox = {
+      id: `box-${Date.now()}-${newIdx}`,
+      name: newIdx === 0 ? "Main" : `Facecam ${newIdx}`,
+      x: 0.1 * newIdx,
+      y: 0.1 * newIdx,
+      w: 0.4,
+      h: 0.45,
+      outX: 0,
+      outY: (newIdx / (boxes.length + 1)),
+      outW: 1.0,
+      outH: 1 / (boxes.length + 1),
+      fit: "cover",
+      color,
+    };
+    setBoxes((prev) => [...prev, newBox]);
+    setSelectedBoxId(newBox.id);
+  }, [boxes.length]);
+
+  const removeBox = useCallback((id: string) => {
+    if (boxes.length <= 1) return;
+    setBoxes((prev) => {
+      const next = prev.filter((b) => b.id !== id);
+      if (selectedBoxId === id && next.length > 0) {
+        setSelectedBoxId(next[0].id);
+      }
+      return next;
+    });
+  }, [boxes.length, selectedBoxId]);
+
+  const applyTemplate = useCallback((templateId: string) => {
+    setActiveTemplate(templateId);
+    const newBoxes = createLayoutTemplateBoxes(templateId);
+    setBoxes(newBoxes);
+    if (newBoxes.length > 0) {
+      setSelectedBoxId(newBoxes[0].id);
+    }
+  }, []);
+
+  // Live 9:16 Canvas Composite Preview
+  useEffect(() => {
+    let animId: number;
+    const canvas = previewCanvasRef.current;
+    const video = videoRef.current;
+    if (!canvas || !video) return;
+
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const render = () => {
+      const cw = canvas.width;
+      const ch = canvas.height;
+      ctx.fillStyle = "#09090b";
+      ctx.fillRect(0, 0, cw, ch);
+
+      const sw = video.videoWidth || sourceWidth || 1920;
+      const sh = video.videoHeight || sourceHeight || 1080;
+
+      for (const box of boxes) {
+        const sx = Math.max(0, Math.min(1, box.x)) * sw;
+        const sy = Math.max(0, Math.min(1, box.y)) * sh;
+        const bw = Math.max(1, Math.min(1 - box.x, box.w)) * sw;
+        const bh = Math.max(1, Math.min(1 - box.y, box.h)) * sh;
+
+        const dx = Math.round(box.outX * cw);
+        const dy = Math.round(box.outY * ch);
+        const dw = Math.max(1, Math.round(box.outW * cw));
+        const dh = Math.max(1, Math.round(box.outH * ch));
+
+        let renderX = dx;
+        let renderY = dy;
+        let renderW = dw;
+        let renderH = dh;
+
+        if (box.fit === "contain") {
+          const scale = Math.min(dw / bw, dh / bh);
+          renderW = Math.round(bw * scale);
+          renderH = Math.round(bh * scale);
+          renderX = dx + Math.round((dw - renderW) / 2);
+          renderY = dy + Math.round((dh - renderH) / 2);
+        } else {
+          // cover
+          const scale = Math.max(dw / bw, dh / bh);
+          renderW = Math.round(bw * scale);
+          renderH = Math.round(bh * scale);
+          renderX = dx + Math.round((dw - renderW) / 2);
+          renderY = dy + Math.round((dh - renderH) / 2);
+        }
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(dx, dy, dw, dh);
+        ctx.clip();
+
+        if (video.readyState >= 2) {
+          ctx.drawImage(video, sx, sy, bw, bh, renderX, renderY, renderW, renderH);
+        } else {
+          ctx.fillStyle = "#18181b";
+          ctx.fillRect(dx, dy, dw, dh);
+        }
+
+        // Overlay border indicator in preview if selected
+        if (box.id === selectedBoxId) {
+          ctx.strokeStyle = box.color || "#10B981";
+          ctx.lineWidth = 3;
+          ctx.strokeRect(dx + 1.5, dy + 1.5, dw - 3, dh - 3);
+        }
+        ctx.restore();
+      }
+
+      animId = requestAnimationFrame(render);
+    };
+
+    render();
+    return () => cancelAnimationFrame(animId);
+  }, [boxes, selectedBoxId, sourceWidth, sourceHeight]);
+
+  // Video playhead tracking
+  const togglePlay = () => {
+    if (!videoRef.current) return;
+    if (videoRef.current.paused) {
+      void videoRef.current.play();
+      setPlaying(true);
+    } else {
+      videoRef.current.pause();
+      setPlaying(false);
+    }
+  };
+
+  const handleSeek = (value: number) => {
+    if (!videoRef.current) return;
+    videoRef.current.currentTime = value;
+    setCurrentTime(value);
+  };
+
+  // Dragging and Resizing Logic on Source Canvas
+  const [dragState, setDragState] = useState<{
+    boxId: string;
+    handle: string | null; // null for move, or "nw" | "ne" | "se" | "sw" | "n" | "s" | "e" | "w"
+    startX: number;
+    startY: number;
+    initialBox: LayoutBox;
+  } | null>(null);
+
+  const startDrag = (e: React.PointerEvent, boxId: string, handle: string | null = null) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const box = boxes.find((b) => b.id === boxId);
+    if (!box) return;
+
+    setSelectedBoxId(boxId);
+    setDragState({
+      boxId,
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      initialBox: { ...box },
+    });
+
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!dragState || !overlayRef.current) return;
+    const rect = overlayRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const deltaX = (e.clientX - dragState.startX) / rect.width;
+    const deltaY = (e.clientY - dragState.startY) / rect.height;
+    const init = dragState.initialBox;
+
+    if (!dragState.handle) {
+      // Move whole box
+      const newX = Math.max(0, Math.min(1 - init.w, init.x + deltaX));
+      const newY = Math.max(0, Math.min(1 - init.h, init.y + deltaY));
+      updateBox(dragState.boxId, { x: newX, y: newY });
+    } else {
+      // Resize with handle
+      let { x, y, w, h } = init;
+      const hdl = dragState.handle;
+
+      if (hdl.includes("w")) {
+        const right = init.x + init.w;
+        x = Math.max(0, Math.min(right - 0.05, init.x + deltaX));
+        w = right - x;
+      }
+      if (hdl.includes("e")) {
+        w = Math.max(0.05, Math.min(1 - init.x, init.w + deltaX));
+      }
+      if (hdl.includes("n")) {
+        const bottom = init.y + init.h;
+        y = Math.max(0, Math.min(bottom - 0.05, init.y + deltaY));
+        h = bottom - y;
+      }
+      if (hdl.includes("s")) {
+        h = Math.max(0.05, Math.min(1 - init.y, init.h + deltaY));
+      }
+
+      updateBox(dragState.boxId, { x, y, w, h });
+    }
+  };
+
+  const endDrag = (e: React.PointerEvent) => {
+    if (dragState) {
+      try {
+        (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      setDragState(null);
+    }
+  };
+
+  const handleApply = () => {
+    const framing: EditDocument["framing"] = {
+      ...doc.framing,
+      aspect: "vertical",
+      fit: "custom",
+      layoutTemplate: activeTemplate,
+      boxes: boxes.map((b) => ({ ...b })),
+    };
+    if (update) {
+      update((d) => ({
+        ...d,
+        framing,
+      }), "layout-studio");
+    }
+    if (onApply) {
+      onApply(framing);
+    }
+    onOpenChange(false);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        showCloseButton={true}
+        className="max-w-6xl w-[96vw] max-h-[92vh] overflow-y-auto p-4 sm:p-6 bg-stone-950 text-stone-100 border-stone-800"
+      >
+        <DialogHeader className="space-y-1">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <SplitSquareVertical className="size-5 text-emerald-400" />
+              <DialogTitle className="text-lg font-bold text-white">
+                Multi-Box Layout Studio
+              </DialogTitle>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge variant="outline" className="border-emerald-500/40 text-emerald-300 bg-emerald-500/10">
+                16:9 Source → 9:16 Live Preview
+              </Badge>
+            </div>
+          </div>
+          <DialogDescription className="text-xs text-stone-400">
+            Position &amp; resize up to 4 custom frames directly on the downloaded source video. Live composited vertical preview updates on the right.
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* Templates Bar */}
+        <div className="space-y-1.5 py-1">
+          <div className="flex items-center justify-between text-xs text-stone-400">
+            <span className="font-semibold text-stone-300 uppercase tracking-wider text-[11px]">
+              Layout Templates
+            </span>
+            <span>{boxes.length}/4 Frames Used</span>
+          </div>
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin">
+            {LAYOUT_TEMPLATES.map((tmpl) => {
+              const active = activeTemplate === tmpl.id;
+              return (
+                <button
+                  key={tmpl.id}
+                  type="button"
+                  onClick={() => applyTemplate(tmpl.id)}
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all",
+                    active
+                      ? "border-emerald-500 bg-emerald-500/15 text-emerald-300 shadow-sm shadow-emerald-500/20"
+                      : "border-stone-800 bg-stone-900/80 text-stone-300 hover:border-stone-700 hover:bg-stone-800"
+                  )}
+                  title={tmpl.description}
+                >
+                  {tmpl.boxCount === 1 && <Maximize2 className="size-3.5" />}
+                  {tmpl.boxCount === 2 && <SplitSquareVertical className="size-3.5" />}
+                  {tmpl.boxCount === 3 && <Columns3 className="size-3.5" />}
+                  {tmpl.boxCount === 4 && <Grid2X2 className="size-3.5" />}
+                  <span>{tmpl.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Main Work Area: Side-by-Side (Source + Overlay on Left, Live 9:16 Preview on Right) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Left: 16:9 Source Video with Draggable/Resizable Boxes */}
+          <div className="lg:col-span-8 flex flex-col gap-2">
+            <div className="flex items-center justify-between text-xs text-stone-400">
+              <span className="font-medium text-stone-300">
+                Source Video (Drag &amp; Resize Boxes)
+              </span>
+              <span className="tabular-nums">
+                {timecode(currentTime)} / {timecode(duration)}
+              </span>
+            </div>
+
+            <div
+              ref={overlayRef}
+              onPointerMove={onPointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              className="relative w-full aspect-video rounded-xl bg-black overflow-hidden border border-stone-800 select-none shadow-lg shadow-black/40"
+            >
+              <video
+                ref={videoRef}
+                src={`${endpoint}/media/clean.mp4`}
+                crossOrigin="anonymous"
+                playsInline
+                preload="auto"
+                className="w-full h-full object-contain pointer-events-none"
+                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onPlay={() => setPlaying(true)}
+                onPause={() => setPlaying(false)}
+              />
+
+              {/* Bounding Boxes Overlaid on Source Video */}
+              {boxes.map((box, idx) => {
+                const isSelected = box.id === selectedBoxId;
+                const color = box.color || BOX_COLORS[idx % BOX_COLORS.length];
+                return (
+                  <div
+                    key={box.id}
+                    onPointerDown={(e) => startDrag(e, box.id, null)}
+                    style={{
+                      left: `${box.x * 100}%`,
+                      top: `${box.y * 100}%`,
+                      width: `${box.w * 100}%`,
+                      height: `${box.h * 100}%`,
+                      borderColor: color,
+                    }}
+                    className={cn(
+                      "absolute border-2 cursor-move transition-shadow flex flex-col justify-between select-none",
+                      isSelected
+                        ? "shadow-[0_0_15px_rgba(16,185,129,0.35)] ring-1 ring-white/30"
+                        : "opacity-80 hover:opacity-100"
+                    )}
+                  >
+                    {/* Badge on Top Left */}
+                    <div className="absolute -top-3 left-1 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md pointer-events-none"
+                         style={{ backgroundColor: color }}>
+                      <span className="size-1.5 rounded-full bg-white animate-pulse" />
+                      <span>{box.name}</span>
+                    </div>
+
+                    {/* Center Crosshair for dragging */}
+                    <div className="absolute inset-0 flex items-center justify-center opacity-40 hover:opacity-80 pointer-events-none">
+                      <Move className="size-4 text-white drop-shadow" />
+                    </div>
+
+                    {/* Resize Handles (8 Handles: 4 corners + 4 edges) */}
+                    {isSelected && (
+                      <>
+                        <div
+                          onPointerDown={(e) => startDrag(e, box.id, "nw")}
+                          className="absolute -top-1.5 -left-1.5 size-3 bg-white rounded-xs border shadow cursor-nwse-resize z-30"
+                          style={{ borderColor: color }}
+                        />
+                        <div
+                          onPointerDown={(e) => startDrag(e, box.id, "ne")}
+                          className="absolute -top-1.5 -right-1.5 size-3 bg-white rounded-xs border shadow cursor-nesw-resize z-30"
+                          style={{ borderColor: color }}
+                        />
+                        <div
+                          onPointerDown={(e) => startDrag(e, box.id, "se")}
+                          className="absolute -bottom-1.5 -right-1.5 size-3 bg-white rounded-xs border shadow cursor-nwse-resize z-30"
+                          style={{ borderColor: color }}
+                        />
+                        <div
+                          onPointerDown={(e) => startDrag(e, box.id, "sw")}
+                          className="absolute -bottom-1.5 -left-1.5 size-3 bg-white rounded-xs border shadow cursor-nesw-resize z-30"
+                          style={{ borderColor: color }}
+                        />
+                        {/* Edge Handles */}
+                        <div
+                          onPointerDown={(e) => startDrag(e, box.id, "n")}
+                          className="absolute -top-1 left-1/2 -translate-x-1/2 w-4 h-2 bg-white rounded-xs border shadow cursor-ns-resize z-30"
+                          style={{ borderColor: color }}
+                        />
+                        <div
+                          onPointerDown={(e) => startDrag(e, box.id, "s")}
+                          className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-4 h-2 bg-white rounded-xs border shadow cursor-ns-resize z-30"
+                          style={{ borderColor: color }}
+                        />
+                        <div
+                          onPointerDown={(e) => startDrag(e, box.id, "w")}
+                          className="absolute top-1/2 -left-1 -translate-y-1/2 w-2 h-4 bg-white rounded-xs border shadow cursor-ew-resize z-30"
+                          style={{ borderColor: color }}
+                        />
+                        <div
+                          onPointerDown={(e) => startDrag(e, box.id, "e")}
+                          className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-4 bg-white rounded-xs border shadow cursor-ew-resize z-30"
+                          style={{ borderColor: color }}
+                        />
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Video Controls Bar */}
+            <div className="flex items-center gap-3 rounded-lg border border-stone-800 bg-stone-900/60 px-3 py-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                onClick={togglePlay}
+                className="size-8 text-stone-200 hover:text-white hover:bg-stone-800"
+              >
+                {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
+              </Button>
+
+              <Slider
+                value={[currentTime]}
+                min={0}
+                max={duration || 10}
+                step={0.05}
+                onValueChange={([val]) => handleSeek(val)}
+                className="flex-1"
+              />
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={addBox}
+                disabled={boxes.length >= 4}
+                className="text-xs h-7 gap-1 border-stone-700 bg-stone-800/80 hover:bg-stone-700 text-stone-200"
+              >
+                <Plus className="size-3.5" />
+                Add Frame ({boxes.length}/4)
+              </Button>
+            </div>
+          </div>
+
+          {/* Right: 9:16 Vertical Live Preview Canvas */}
+          <div className="lg:col-span-4 flex flex-col items-center gap-2">
+            <div className="w-full flex items-center justify-between text-xs text-stone-400">
+              <span className="font-medium text-stone-300">Live 9:16 Output Preview</span>
+              <span className="text-[11px] text-stone-500">Vertical Canvas</span>
+            </div>
+
+            <div className="relative w-full flex justify-center py-1">
+              <canvas
+                ref={previewCanvasRef}
+                width={540}
+                height={960}
+                className="w-auto h-[340px] sm:h-[400px] aspect-[9/16] rounded-xl bg-black border border-stone-800 shadow-xl shadow-black/60 object-contain"
+              />
+            </div>
+
+            {/* Quick Frame Switcher Pills */}
+            <div className="w-full flex items-center justify-center gap-1.5 flex-wrap pt-1">
+              {boxes.map((b, idx) => {
+                const isSelected = b.id === selectedBoxId;
+                const color = b.color || BOX_COLORS[idx % BOX_COLORS.length];
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setSelectedBoxId(b.id)}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors",
+                      isSelected
+                        ? "border-white bg-stone-800 text-white shadow-sm"
+                        : "border-stone-800 bg-stone-900/60 text-stone-400 hover:text-stone-200"
+                    )}
+                  >
+                    <span className="size-2 rounded-full" style={{ backgroundColor: color }} />
+                    <span>{b.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Selected Box Settings & Vertical Scale Adjustments */}
+        {selectedBox && (
+          <div className="rounded-xl border border-stone-800 bg-stone-900/50 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span
+                  className="size-3 rounded-full shrink-0"
+                  style={{ backgroundColor: selectedBox.color || BOX_COLORS[0] }}
+                />
+                <span className="text-xs font-semibold text-white">
+                  Frame Settings: {selectedBox.name}
+                </span>
+              </div>
+              {boxes.length > 1 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => removeBox(selectedBox.id)}
+                  className="h-7 text-xs text-red-400 hover:text-red-300 hover:bg-red-500/10 gap-1"
+                >
+                  <Trash2 className="size-3.5" />
+                  Remove Frame
+                </Button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center pt-1">
+              {/* Box Name & Common Presets */}
+              <div className="space-y-1.5">
+                <Label className="text-xs text-stone-300">Frame Label</Label>
+                <Input
+                  value={selectedBox.name}
+                  maxLength={30}
+                  onChange={(e) => updateBox(selectedBox.id, { name: e.target.value })}
+                  className="h-8 text-xs bg-stone-950 border-stone-800 text-white"
+                />
+                <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                  {COMMON_NAMES.slice(0, 5).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => updateBox(selectedBox.id, { name: preset })}
+                      className="text-[10px] rounded px-1.5 py-0.5 bg-stone-800 text-stone-300 hover:bg-stone-700"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Output Height Scale (% of 9:16 frame) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-stone-300">
+                  <Label className="text-xs">Output Height</Label>
+                  <span className="tabular-nums text-stone-400">
+                    {Math.round(selectedBox.outH * 100)}%
+                  </span>
+                </div>
+                <Slider
+                  value={[Math.round(selectedBox.outH * 100)]}
+                  min={10}
+                  max={100}
+                  step={1}
+                  onValueChange={([val]) => updateBox(selectedBox.id, { outH: val / 100 })}
+                />
+                <p className="text-[10px] text-stone-500">
+                  Adjust share of vertical output taken by this frame
+                </p>
+              </div>
+
+              {/* Output Vertical Position (Y %) */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-stone-300">
+                  <Label className="text-xs">Vertical Position (Y)</Label>
+                  <span className="tabular-nums text-stone-400">
+                    {Math.round(selectedBox.outY * 100)}%
+                  </span>
+                </div>
+                <Slider
+                  value={[Math.round(selectedBox.outY * 100)]}
+                  min={0}
+                  max={100}
+                  step={1}
+                  onValueChange={([val]) => updateBox(selectedBox.id, { outY: val / 100 })}
+                />
+                <p className="text-[10px] text-stone-500">
+                  Position from top of output screen
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-stone-800">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+            className="border-stone-800 text-stone-300 hover:bg-stone-900"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            onClick={handleApply}
+            className="bg-emerald-600 hover:bg-emerald-500 text-white gap-1.5"
+          >
+            <Check className="size-4" />
+            Apply Layout to Video
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

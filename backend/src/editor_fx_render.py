@@ -237,6 +237,17 @@ def locate(segments: Sequence[Segment], e: float) -> tuple[int, float]:
 def output_geometry(framing, source_w: int, source_h: int, width: int, height: int) -> tuple[str, tuple[float, float, float, float]]:
     """The framing filter of ``render_document`` (scale, crop overflow, pad letterbox) and where the base picture
     lands in the output, normalised ``(x, y, w, h)`` (== ``document.ts`` ``frameRect`` / ``width``, ``height``)."""
+    if framing.fit == "custom" and framing.boxes:
+        b = framing.boxes[0]
+        cx, cy = int(round(b.x * source_w)), int(round(b.y * source_h))
+        cw = max(2, int(round(b.w * source_w)) // 2 * 2)
+        ch = max(2, int(round(b.h * source_h)) // 2 * 2)
+        ow = max(2, int(round(b.outW * width)) // 2 * 2)
+        oh = max(2, int(round(b.outH * height)) // 2 * 2)
+        ox, oy = int(round(b.outX * width)), int(round(b.outY * height))
+        geometry = f"crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh},pad={width}:{height}:{ox}:{oy}:black,setsar=1"
+        rect = (b.outX, b.outY, b.outW, b.outH)
+        return geometry, rect
     scale = (max if framing.fit == "cover" else min)(width / source_w, height / source_h) * framing.zoom
     rw, rh = max(2, round(source_w * scale / 2) * 2), max(2, round(source_h * scale / 2) * 2)
     cw, ch = min(width, rw), min(height, rh)

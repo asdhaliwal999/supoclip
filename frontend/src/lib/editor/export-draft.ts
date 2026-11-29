@@ -233,8 +233,13 @@ export async function exportDraft(
                 sample.displayWidth,
                 sample.displayHeight,
                 at,
-                (rect, target) =>
-                  sample.draw(target, rect.x, rect.y, rect.width, rect.height),
+                (rect, target, srcCrop) => {
+                  if (srcCrop) {
+                    sample.draw(target, srcCrop.sx, srcCrop.sy, srcCrop.sw, srcCrop.sh, rect.x, rect.y, rect.width, rect.height);
+                  } else {
+                    sample.draw(target, rect.x, rect.y, rect.width, rect.height);
+                  }
+                },
                 asset.captionLooks,
                 layer,
               );
@@ -286,7 +291,13 @@ export async function exportDraft(
                 picture?.displayWidth ?? asset.width,
                 picture?.displayHeight ?? asset.height,
                 frame.at,
-                (rect, target) => picture?.draw(target, rect.x, rect.y, rect.width, rect.height),
+                (rect, target, srcCrop) => {
+                  if (srcCrop) {
+                    picture?.draw(target, srcCrop.sx, srcCrop.sy, srcCrop.sw, srcCrop.sh, rect.x, rect.y, rect.width, rect.height);
+                  } else {
+                    picture?.draw(target, rect.x, rect.y, rect.width, rect.height);
+                  }
+                },
                 asset.captionLooks,
                 layer,
                 "all",

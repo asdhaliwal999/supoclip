@@ -78,12 +78,29 @@ class CaptionStyle(Model):
     template: str = Field(default="default", min_length=1, max_length=50)
 
 
+class LayoutBox(Model):
+    id: str = Field(min_length=1, max_length=100)
+    name: str = Field(default="Main", max_length=50)
+    x: float = Field(default=0.0, ge=0.0, le=1.0)
+    y: float = Field(default=0.0, ge=0.0, le=1.0)
+    w: float = Field(default=1.0, gt=0.0, le=1.0)
+    h: float = Field(default=1.0, gt=0.0, le=1.0)
+    outX: float = Field(default=0.0, ge=0.0, le=1.0)
+    outY: float = Field(default=0.0, ge=0.0, le=1.0)
+    outW: float = Field(default=1.0, gt=0.0, le=1.0)
+    outH: float = Field(default=1.0, gt=0.0, le=1.0)
+    fit: Literal["cover", "contain"] = "cover"
+    color: Optional[str] = Field(default=None, max_length=30)
+
+
 class Framing(Model):
     aspect: Literal["vertical", "square", "original"] = "vertical"
-    fit: Literal["contain", "cover", "auto"] = "cover"
+    fit: Literal["contain", "cover", "auto", "custom"] = "cover"
     zoom: float = Field(default=1, ge=1, le=3)
     x: float = Field(default=0.5, ge=0, le=1)
     y: float = Field(default=0.5, ge=0, le=1)
+    layoutTemplate: Optional[str] = Field(default=None, max_length=50)
+    boxes: Optional[list[LayoutBox]] = Field(default=None, max_length=4)
 
 
 class Effects(Model):
@@ -970,18 +987,31 @@ def render_document(
     # a sub-frame B-roll fragment. Keep the editable draft and its IDs intact.
     document = document.model_copy(update={"segments": continuous_segments(document.segments)})
 
-    base_video = "layout" if document.framing.fit == "auto" and document.framing.aspect == "vertical" and (directory / "layout.mp4").exists() else "clean"
+    base_video = "clean" if document.framing.fit == "custom" else ("layout" if document.framing.fit == "auto" and document.framing.aspect == "vertical" and (directory / "layout.mp4").exists() else "clean")
     source = directory / f"{base_video}.mp4"
     sw, sh = _ffprobe_size(source)
     width, height = output_size(document, sw, sh)
     framing, effects = document.framing, document.effects
-    scale = (max if framing.fit == "cover" else min)(
-        width / sw, height / sh
-    ) * framing.zoom
-    rw, rh = max(2, round(sw * scale / 2) * 2), max(2, round(sh * scale / 2) * 2)
-    # Crop overflow and position letterboxing using the same normalized anchor.
-    cw, ch = min(width, rw), min(height, rh)
-    geometry = f"scale={rw}:{rh},crop={cw}:{ch}:{(rw - cw) * framing.x}:{(rh - ch) * framing.y},pad={width}:{height}:{(width - cw) * framing.x}:{(height - ch) * framing.y}:black,setsar=1"
+    if framing.fit == "custom" and framing.boxes:
+        if len(framing.boxes) == 1:
+            b = framing.boxes[0]
+            cx, cy = int(round(b.x * sw)), int(round(b.y * sh))
+            cw = max(2, int(round(b.w * sw)) // 2 * 2)
+            ch = max(2, int(round(b.h * sh)) // 2 * 2)
+            ow = max(2, int(round(b.outW * width)) // 2 * 2)
+            oh = max(2, int(round(b.outH * height)) // 2 * 2)
+            ox, oy = int(round(b.outX * width)), int(round(b.outY * height))
+            geometry = f"crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh},pad={width}:{height}:{ox}:{oy}:black,setsar=1"
+        else:
+            geometry = ""
+    else:
+        scale = (max if framing.fit == "cover" else min)(
+            width / sw, height / sh
+        ) * framing.zoom
+        rw, rh = max(2, round(sw * scale / 2) * 2), max(2, round(sh * scale / 2) * 2)
+        # Crop overflow and position letterboxing using the same normalized anchor.
+        cw, ch = min(width, rw), min(height, rh)
+        geometry = f"scale={rw}:{rh},crop={cw}:{ch}:{(rw - cw) * framing.x}:{(rh - ch) * framing.y},pad={width}:{height}:{(width - cw) * framing.x}:{(height - ch) * framing.y}:black,setsar=1"
     # CSS brightness/contrast use RGB multiplication followed by a midpoint shift.
     gain = effects.brightness / 100 * effects.contrast / 100
     offset = 128 * (1 - effects.contrast / 100)
@@ -1067,7 +1097,35 @@ def render_document(
     )
     write_ass(ass, document, width, height)
     subtitles = f"ass={_escape_filter_path(ass)}:fontsdir={_escape_filter_path(fonts or Path('fonts'))}"
-    if overlays:
+    if framing.fit == "custom" and framing.boxes and len(framing.boxes) > 1:
+        n = len(framing.boxes)
+        split_parts = [f"[video]split={n}" + "".join(f"[vbox{i}]" for i in range(n))]
+        for i, b in enumerate(framing.boxes):
+            cx, cy = int(round(b.x * sw)), int(round(b.y * sh))
+            cw = max(2, int(round(b.w * sw)) // 2 * 2)
+            ch = max(2, int(round(b.h * sh)) // 2 * 2)
+            ow = max(2, int(round(b.outW * width)) // 2 * 2)
+            oh = max(2, int(round(b.outH * height)) // 2 * 2)
+            split_parts.append(
+                f"[vbox{i}]crop={cw}:{ch}:{cx}:{cy},scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh},setsar=1[pbox{i}]"
+            )
+        b0 = framing.boxes[0]
+        ox0, oy0 = int(round(b0.outX * width)), int(round(b0.outY * height))
+        split_parts.append(f"[pbox0]pad={width}:{height}:{ox0}:{oy0}:black[base0]")
+        for i in range(1, n):
+            bi = framing.boxes[i]
+            oxi, oyi = int(round(bi.outX * width)), int(round(bi.outY * height))
+            split_parts.append(f"[base{i-1}][pbox{i}]overlay={oxi}:{oyi}[base{i}]")
+        filters.append(";".join(split_parts))
+        framed_src = f"[base{n-1}]"
+        if overlays:
+            filters.append(f"{framed_src}{effect_filters}[framed]")
+            graph, label = broll_overlay_graph("[framed]", overlays, width, height)
+            filters.append(graph)
+            filters.append(f"{label}{subtitles}[outv]")
+        else:
+            filters.append(f"{framed_src}{effect_filters},{subtitles}[outv]")
+    elif overlays:
         # Footage fills the output frame over the framed, graded picture and
         # under the captions, as in the preview.
         filters.append(f"[video]{geometry},{effect_filters}[framed]")

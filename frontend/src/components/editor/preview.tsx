@@ -9,6 +9,7 @@ import {
   Repeat,
   Scan,
   VolumeX,
+  LayoutGrid,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +30,7 @@ import {
   brollAt,
   brollOf,
   clamp,
+  createLayoutTemplateBoxes,
   documentNeedsFx,
   editDuration,
   finalDuration,
@@ -165,6 +167,8 @@ interface Props {
   footer?: React.ReactNode;
   /** Dynamic-edit sound for the preview (lib/fx/audio-preview). */
   fxAudio?: PreviewFxAudioFactory;
+  /** Open visual layout studio with draggable/resizable frame boxes */
+  onOpenLayoutStudio?: () => void;
 }
 export function Preview({
   doc,
@@ -181,6 +185,7 @@ export function Preview({
   videoRef,
   footer,
   fxAudio,
+  onOpenLayoutStudio,
 }: Props) {
   const t = useTranslations("editor");
   const stageRef = useRef<HTMLDivElement>(null);
@@ -462,8 +467,23 @@ export function Preview({
             video.videoWidth || asset.width,
             video.videoHeight || asset.height,
             warped && o !== undefined ? toEdit(warp, Math.min(o, warp.outDuration - 1e-6)) : time,
-            (rect, target) =>
-              target.drawImage(video, rect.x, rect.y, rect.width, rect.height),
+            (rect, target, srcCrop) => {
+              if (srcCrop) {
+                target.drawImage(
+                  video,
+                  srcCrop.sx,
+                  srcCrop.sy,
+                  srcCrop.sw,
+                  srcCrop.sh,
+                  rect.x,
+                  rect.y,
+                  rect.width,
+                  rect.height,
+                );
+              } else {
+                target.drawImage(video, rect.x, rect.y, rect.width, rect.height);
+              }
+            },
             asset.captionLooks,
             layer,
             "none",
@@ -742,6 +762,59 @@ export function Preview({
           >
             {hint}
           </p>
+        )}
+      </div>
+      {/* Quick Layout toolbar directly on source video */}
+      <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-border/40 px-3 py-1.5 text-xs">
+        <span className="shrink-0 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
+          LAYOUT
+        </span>
+        {[
+          { id: "split", label: "Split" },
+          { id: "solo", label: "Solo" },
+          { id: "dual-cam-main", label: "Trio" },
+          { id: "centered", label: "Centered" },
+          { id: "clip-16-9", label: "16:9 Clip" },
+          { id: "dual-9-8-split", label: "Dual 9:8 Split" },
+        ].map((tmpl) => {
+          const active = doc.framing.fit === "custom" && doc.framing.layoutTemplate === tmpl.id;
+          return (
+            <Button
+              key={tmpl.id}
+              size="sm"
+              variant={active ? "secondary" : "ghost"}
+              className={cn(
+                "h-7 shrink-0 gap-1 rounded-md px-2.5 text-xs font-medium transition-colors",
+                active && "border border-border font-semibold shadow-xs bg-accent text-accent-foreground",
+              )}
+              onClick={() => {
+                update((d) => ({
+                  ...d,
+                  framing: {
+                    ...d.framing,
+                    aspect: "vertical",
+                    fit: "custom",
+                    layoutTemplate: tmpl.id,
+                    boxes: createLayoutTemplateBoxes(tmpl.id),
+                  },
+                }), "layout-template");
+              }}
+            >
+              {tmpl.label}
+            </Button>
+          );
+        })}
+        {onOpenLayoutStudio && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto h-7 shrink-0 gap-1 rounded-md px-2.5 text-xs hover:bg-accent"
+            onClick={onOpenLayoutStudio}
+            title="Open Visual Layout Studio with draggable positioning boxes"
+          >
+            <LayoutGrid className="size-3.5" />
+            <span className="hidden sm:inline">Studio...</span>
+          </Button>
         )}
       </div>
       <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 pb-2 sm:px-4">

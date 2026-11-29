@@ -60,6 +60,7 @@ import { ExportPanel, readyEditor, type ClipSummary } from "./export-panel";
 import { partTitle } from "@/components/app/clip-wall";
 import { ExtendContextDialog } from "@/components/extend-context-dialog";
 import { AIPrompt } from "./ai-prompt";
+import { LayoutStudioDialog } from "./layout-studio-dialog";
 import {
   BrowserBackupsDialog,
   RebuildDialog,
@@ -141,7 +142,8 @@ export function EditorWorkspace({
     [restoreOpen, setRestoreOpen] = useState(false),
     [reloadOpen, setReloadOpen] = useState(false),
     [rebuildOpen, setRebuildOpen] = useState(false),
-    [backupsOpen, setBackupsOpen] = useState(false);
+    [backupsOpen, setBackupsOpen] = useState(false),
+    [layoutStudioOpen, setLayoutStudioOpen] = useState(false);
   // Older releases kept every opened clip's full undo history in this
   // browser. Shrink those copies; unsaved changes always stay.
   useEffect(() => {
@@ -688,6 +690,7 @@ export function EditorWorkspace({
                 update={editor.update}
                 videoRef={videoRef}
                 fxAudio={createPreviewFxAudio}
+                onOpenLayoutStudio={() => setLayoutStudioOpen(true)}
                 footer={
                   asset.aiEditing ? (
                     <AIPrompt
@@ -720,6 +723,7 @@ export function EditorWorkspace({
                 brollId={brollId}
                 selectBroll={selectBroll}
                 onFxAnalysisReady={refreshFxAnalysis}
+                onOpenLayoutStudio={() => setLayoutStudioOpen(true)}
               />
             </div>
           </>
@@ -794,6 +798,16 @@ export function EditorWorkspace({
           doc={doc}
           asset={asset}
           save={editor.save}
+        />
+      )}
+      {doc && asset && (
+        <LayoutStudioDialog
+          open={layoutStudioOpen}
+          onOpenChange={setLayoutStudioOpen}
+          doc={doc}
+          asset={asset}
+          endpoint={endpoint}
+          update={editor.update}
         />
       )}
       <Dialog open={helpOpen} onOpenChange={setHelpOpen}>

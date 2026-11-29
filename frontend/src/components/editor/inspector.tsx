@@ -9,6 +9,7 @@ import {
   Crop,
   Highlighter,
   Info,
+  LayoutGrid,
   Palette,
   Play,
   Plus,
@@ -34,11 +35,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
+  BOX_COLORS,
   DEFAULT_EFFECTS,
+  LAYOUT_TEMPLATES,
   captionAt,
   captionKey,
   captionTransform,
   clamp,
+  createLayoutTemplateBoxes,
   outputSize,
   replaceWords,
   setCaptionVisualSize,
@@ -48,6 +52,7 @@ import {
   type CaptionStyle,
   type CaptionTransform,
   type EditorState,
+  type LayoutBox,
 } from "@/lib/editor/document";
 import { fxCaptionRowShift } from "@/lib/editor/render";
 import { isFxTemplate } from "@/lib/fx/core/types";
@@ -140,6 +145,7 @@ interface Props {
   endpoint: string;
   brollId: string | null;
   selectBroll: (id: string | null) => void;
+  onOpenLayoutStudio?: () => void;
 }
 export function Inspector({
   doc,
@@ -158,6 +164,7 @@ export function Inspector({
   endpoint,
   brollId,
   selectBroll,
+  onOpenLayoutStudio,
 }: Props) {
   const t = useTranslations("editor");
   const changeTab = onTabChange ?? setTab;
@@ -782,6 +789,228 @@ export function Inspector({
                 )}
               </Field>
             </Section>
+
+            {/* Multi-Frame Layout Studio Section */}
+            <Section
+              title="Multi-Frame Layouts"
+              description="Position up to 4 custom frames (facecams, speakers, gameplay) directly on downloaded clean video."
+              action={
+                onOpenLayoutStudio && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1 text-xs"
+                    onClick={onOpenLayoutStudio}
+                  >
+                    <LayoutGrid className="size-3.5" />
+                    Open Studio
+                  </Button>
+                )
+              }
+            >
+              {onOpenLayoutStudio && (
+                <Button
+                  size="sm"
+                  className="w-full gap-2 font-medium"
+                  variant={doc.framing.fit === "custom" ? "default" : "secondary"}
+                  onClick={onOpenLayoutStudio}
+                >
+                  <LayoutGrid className="size-4" />
+                  Customize Frames (Side-by-Side Studio)
+                </Button>
+              )}
+
+              <Field label="Layout Templates">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {LAYOUT_TEMPLATES.map((tmpl) => {
+                    const active = doc.framing.fit === "custom" && doc.framing.layoutTemplate === tmpl.id;
+                    return (
+                      <Button
+                        key={tmpl.id}
+                        size="sm"
+                        variant={active ? "default" : "outline"}
+                        className={cn(
+                          "h-auto flex-col items-start px-2 py-1.5 text-left text-xs",
+                          active && "ring-1 ring-primary",
+                        )}
+                        onClick={() => {
+                          update((d) => ({
+                            ...d,
+                            framing: {
+                              ...d.framing,
+                              aspect: "vertical",
+                              fit: "custom",
+                              layoutTemplate: tmpl.id,
+                              boxes: createLayoutTemplateBoxes(tmpl.id),
+                            },
+                          }), "layout-template");
+                        }}
+                      >
+                        <span className="font-semibold">{tmpl.name}</span>
+                        <span className="line-clamp-1 text-[10px] text-muted-foreground font-normal">
+                          {tmpl.description}
+                        </span>
+                      </Button>
+                    );
+                  })}
+                </div>
+              </Field>
+
+              {doc.framing.fit === "custom" && doc.framing.boxes && doc.framing.boxes.length > 0 && (
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold">
+                      Active Frames ({doc.framing.boxes.length}/4)
+                    </span>
+                    {(doc.framing.boxes?.length ?? 0) < 4 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-6 gap-1 px-1.5 text-xs text-primary"
+                        onClick={() => {
+                          const currentBoxes = doc.framing.boxes ?? [];
+                          const color = BOX_COLORS[currentBoxes.length % BOX_COLORS.length];
+                          const newBox: LayoutBox = {
+                            id: uid(),
+                            name: `Frame ${currentBoxes.length + 1}`,
+                            x: 0.25,
+                            y: 0.25,
+                            w: 0.5,
+                            h: 0.5,
+                            outX: 0,
+                            outY: 0.2,
+                            outW: 1,
+                            outH: 0.4,
+                            fit: "cover",
+                            color,
+                          };
+                          update((d) => ({
+                            ...d,
+                            framing: {
+                              ...d.framing,
+                              boxes: [...(d.framing.boxes ?? []), newBox],
+                            },
+                          }), "add-frame-box");
+                        }}
+                      >
+                        <Plus className="size-3" />
+                        Add Frame
+                      </Button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    {doc.framing.boxes.map((b) => (
+                      <div
+                        key={b.id}
+                        className="rounded-lg border bg-muted/30 p-2.5 text-xs space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="size-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: b.color }}
+                            />
+                            <Input
+                              value={b.name}
+                              className="h-6 px-1.5 text-xs font-medium bg-background"
+                              onChange={(e) => {
+                                const name = e.target.value;
+                                update((d) => ({
+                                  ...d,
+                                  framing: {
+                                    ...d.framing,
+                                    boxes: (d.framing.boxes ?? []).map((box) =>
+                                      box.id === b.id ? { ...box, name } : box
+                                    ),
+                                  },
+                                }), `box-name-${b.id}`);
+                              }}
+                            />
+                          </div>
+                          {(doc.framing.boxes?.length ?? 0) > 1 && (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              className="size-6 text-muted-foreground hover:text-destructive shrink-0"
+                              onClick={() => {
+                                update((d) => ({
+                                  ...d,
+                                  framing: {
+                                    ...d.framing,
+                                    boxes: (d.framing.boxes ?? []).filter((box) => box.id !== b.id),
+                                  },
+                                }), `remove-box-${b.id}`);
+                              }}
+                            >
+                              <Trash2 className="size-3" />
+                            </Button>
+                          )}
+                        </div>
+
+                        <Range
+                          label="Preview Height"
+                          min={10}
+                          max={100}
+                          value={Math.round(b.outH * 100)}
+                          unit="%"
+                          onChange={(h) => {
+                            update((d) => ({
+                              ...d,
+                              framing: {
+                                ...d.framing,
+                                boxes: (d.framing.boxes ?? []).map((box) =>
+                                  box.id === b.id ? { ...box, outH: h / 100 } : box
+                                ),
+                              },
+                            }), `box-h-${b.id}`);
+                          }}
+                        />
+
+                        <Range
+                          label="Preview Position Y"
+                          min={0}
+                          max={100}
+                          value={Math.round(b.outY * 100)}
+                          unit="%"
+                          onChange={(y) => {
+                            update((d) => ({
+                              ...d,
+                              framing: {
+                                ...d.framing,
+                                boxes: (d.framing.boxes ?? []).map((box) =>
+                                  box.id === b.id ? { ...box, outY: y / 100 } : box
+                                ),
+                              },
+                            }), `box-y-${b.id}`);
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="w-full text-xs text-muted-foreground"
+                    onClick={() => {
+                      update((d) => ({
+                        ...d,
+                        framing: {
+                          ...d.framing,
+                          fit: "cover",
+                          boxes: undefined,
+                          layoutTemplate: undefined,
+                        },
+                      }), "reset-framing");
+                    }}
+                  >
+                    Reset to standard single frame
+                  </Button>
+                </div>
+              )}
+            </Section>
+
             <Section title={t("framing.position")}>
               <Range
                 label={t("framing.zoom")}
