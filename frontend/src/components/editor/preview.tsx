@@ -10,6 +10,8 @@ import {
   Scan,
   VolumeX,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -169,6 +171,10 @@ interface Props {
   fxAudio?: PreviewFxAudioFactory;
   /** Open visual layout studio with draggable/resizable frame boxes */
   onOpenLayoutStudio?: () => void;
+  /** Whether the editor is in enlarged preview focus mode */
+  theaterMode?: boolean;
+  /** Toggle enlarged preview focus mode */
+  onToggleTheaterMode?: () => void;
 }
 export function Preview({
   doc,
@@ -186,6 +192,8 @@ export function Preview({
   footer,
   fxAudio,
   onOpenLayoutStudio,
+  theaterMode,
+  onToggleTheaterMode,
 }: Props) {
   const t = useTranslations("editor");
   const stageRef = useRef<HTMLDivElement>(null);
@@ -243,14 +251,17 @@ export function Preview({
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setPreviewWidth(
-        Math.min(
-          entry.contentRect.width,
-          (entry.contentRect.height * size.width) / size.height,
-        ),
-      ),
-    );
+    const updateSize = () => {
+      const rect = stage.getBoundingClientRect();
+      const padY = 28;
+      const padX = 16;
+      const availH = Math.max(180, (rect.height || stage.clientHeight) - padY);
+      const availW = Math.max(120, (rect.width || stage.clientWidth) - padX);
+      const targetW = Math.min(availW, (availH * size.width) / size.height);
+      setPreviewWidth(Math.round(targetW));
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
     observer.observe(stage);
     return () => observer.disconnect();
   }, [size.width, size.height]);
@@ -550,9 +561,13 @@ export function Preview({
     >
       <div
         ref={stageRef}
-        className="relative flex h-[clamp(360px,calc(100dvh-560px),560px)] items-center justify-center px-6 pt-10 pb-3 max-md:h-[440px] lg:h-auto lg:min-h-0 lg:flex-1"
+        className={cn(
+          "relative flex items-center justify-center px-3 pt-7 pb-1.5",
+          "h-[clamp(340px,calc(100dvh-440px),720px)]",
+          "lg:h-auto lg:min-h-[380px] xl:min-h-[460px] 2xl:min-h-[560px] lg:flex-1",
+        )}
       >
-        <div className="absolute inset-x-3 top-2.5 flex items-center justify-between gap-3">
+        <div className="absolute inset-x-3 top-2 flex items-center justify-between gap-2 z-10 pointer-events-auto">
           <span className="pl-1 text-xs text-muted-foreground tabular-nums">
             {t("preview.size", {
               width: size.width,
@@ -560,21 +575,40 @@ export function Preview({
               fps: Math.round(asset.fps),
             })}
           </span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Toggle
-                size="sm"
-                pressed={guides}
-                onPressedChange={setGuides}
-                aria-label={t("preview.safeArea")}
-                className="h-7 rounded-full px-2.5 text-xs text-muted-foreground data-[state=on]:text-foreground"
-              >
-                <Scan />
-                <span className="hidden sm:inline">{t("preview.safeArea")}</span>
-              </Toggle>
-            </TooltipTrigger>
-            <TooltipContent>{t("preview.safeAreaTip")}</TooltipContent>
-          </Tooltip>
+          <div className="flex items-center gap-1.5">
+            {onToggleTheaterMode && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Toggle
+                    size="sm"
+                    pressed={Boolean(theaterMode)}
+                    onPressedChange={onToggleTheaterMode}
+                    aria-label="Expand preview canvas"
+                    className="h-7 rounded-full px-2 text-xs text-muted-foreground data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+                  >
+                    {theaterMode ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                    <span className="hidden sm:inline ml-1">{theaterMode ? "Compact" : "Expand"}</span>
+                  </Toggle>
+                </TooltipTrigger>
+                <TooltipContent>{theaterMode ? "Restore standard view" : "Expand preview canvas to maximum height"}</TooltipContent>
+              </Tooltip>
+            )}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Toggle
+                  size="sm"
+                  pressed={guides}
+                  onPressedChange={setGuides}
+                  aria-label={t("preview.safeArea")}
+                  className="h-7 rounded-full px-2.5 text-xs text-muted-foreground data-[state=on]:text-foreground"
+                >
+                  <Scan />
+                  <span className="hidden sm:inline">{t("preview.safeArea")}</span>
+                </Toggle>
+              </TooltipTrigger>
+              <TooltipContent>{t("preview.safeAreaTip")}</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
         <div
           ref={pictureRef}
@@ -764,142 +798,150 @@ export function Preview({
           </p>
         )}
       </div>
-      {/* Quick Layout toolbar directly on source video */}
-      <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-border/40 px-3 py-1.5 text-xs">
-        <span className="shrink-0 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
-          LAYOUT
-        </span>
-        {[
-          { id: "split", label: "Split" },
-          { id: "solo", label: "Solo" },
-          { id: "dual-cam-main", label: "Trio" },
-          { id: "centered", label: "Centered" },
-          { id: "clip-16-9", label: "16:9 Clip" },
-          { id: "dual-9-8-split", label: "Dual 9:8 Split" },
-        ].map((tmpl) => {
-          const active = doc.framing.fit === "custom" && doc.framing.layoutTemplate === tmpl.id;
-          return (
-            <Button
-              key={tmpl.id}
-              size="sm"
-              variant={active ? "secondary" : "ghost"}
-              className={cn(
-                "h-7 shrink-0 gap-1 rounded-md px-2.5 text-xs font-medium transition-colors",
-                active && "border border-border font-semibold shadow-xs bg-accent text-accent-foreground",
-              )}
-              onClick={() => {
-                update((d) => ({
-                  ...d,
-                  framing: {
-                    ...d.framing,
-                    aspect: "vertical",
-                    fit: "custom",
-                    layoutTemplate: tmpl.id,
-                    boxes: createLayoutTemplateBoxes(tmpl.id),
-                  },
-                }), "layout-template");
-              }}
-            >
-              {tmpl.label}
-            </Button>
-          );
-        })}
-        {onOpenLayoutStudio && (
-          <Button
-            size="sm"
-            variant="outline"
-            className="ml-auto h-7 shrink-0 gap-1 rounded-md px-2.5 text-xs hover:bg-accent"
-            onClick={onOpenLayoutStudio}
-            title="Open Visual Layout Studio with draggable positioning boxes"
-          >
-            <LayoutGrid className="size-3.5" />
-            <span className="hidden sm:inline">Studio...</span>
-          </Button>
-        )}
-      </div>
-      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 px-3 pb-2 sm:px-4">
-        <div className="flex items-center gap-1">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Toggle
-                size="sm"
-                aria-label={t("preview.loop")}
-                pressed={loop}
-                onPressedChange={setLoop}
-              >
-                <Repeat />
-              </Toggle>
-            </TooltipTrigger>
-            <TooltipContent>{t("preview.loopTip")}</TooltipContent>
-          </Tooltip>
-          <Select
-            value={String(rate)}
-            onValueChange={(value) => setRate(Number(value))}
-          >
-            <SelectTrigger
-              size="sm"
-              aria-label={t("preview.speed")}
-              className="h-8 w-[4.5rem] rounded-full border-transparent shadow-none hover:bg-accent tabular-nums"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {[0.5, 0.75, 1, 1.25, 1.5, 2].map((n) => (
-                <SelectItem key={n} value={String(n)}>
-                  {n}×
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex items-center gap-1">
-          <ToolButton
-            label={t("preview.previousFrame")}
-            shortcut="←"
-            onClick={() => step(-1)}
-          >
-            <SkipBack />
-          </ToolButton>
-          <Button
-            size="icon-lg"
-            className="size-11 rounded-full shadow-sm"
-            aria-label={playing ? t("preview.pause") : t("preview.play")}
-            onClick={() => void play()}
-          >
-            {playing ? (
-              <Pause className="fill-current" />
-            ) : (
-              <Play className="ml-0.5 fill-current" />
-            )}
-          </Button>
-          <ToolButton label={t("preview.nextFrame")} shortcut="→" onClick={() => step(1)}>
-            <SkipForward />
-          </ToolButton>
-        </div>
-        <div className="flex items-center justify-end gap-2 text-xs tabular-nums">
-          {doc.muted && (
-            <VolumeX
-              aria-label={t("preview.muted")}
-              className="size-3.5 text-muted-foreground"
-            />
-          )}
-          <span className="whitespace-nowrap font-mono text-[13px] font-medium">
-            {timecode(
-              clamp(
-                toOutput(fxWarp(doc), outputTime(
-                  doc,
-                  Math.min(segmentIndex, doc.segments.length - 1),
-                  time,
-                )),
-                0,
-                finalDuration(doc),
-              ),
-            )}
-            <span className="font-normal text-muted-foreground max-sm:hidden">
-              {" "}
-              / {timecode(finalDuration(doc))}
-            </span>
+      {/* Controls: Layout Templates + Playback Transport */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t border-border/40 px-3 py-1.5 sm:px-4">
+        {/* Left: Quick Layout Selector */}
+        <div className="flex items-center gap-1 overflow-x-auto scrollbar-none py-0.5">
+          <span className="shrink-0 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground mr-1">
+            LAYOUT
           </span>
+          {[
+            { id: "split", label: "Split" },
+            { id: "solo", label: "Solo" },
+            { id: "dual-cam-main", label: "Trio" },
+            { id: "centered", label: "Centered" },
+            { id: "clip-16-9", label: "16:9 Clip" },
+            { id: "dual-9-8-split", label: "Dual 9:8" },
+          ].map((tmpl) => {
+            const active = doc.framing.fit === "custom" && doc.framing.layoutTemplate === tmpl.id;
+            return (
+              <Button
+                key={tmpl.id}
+                size="sm"
+                variant={active ? "secondary" : "ghost"}
+                className={cn(
+                  "h-6 shrink-0 gap-1 rounded-md px-2 text-[11px] font-medium transition-colors",
+                  active && "border border-border font-semibold shadow-xs bg-accent text-accent-foreground",
+                )}
+                onClick={() => {
+                  update((d) => ({
+                    ...d,
+                    framing: {
+                      ...d.framing,
+                      aspect: "vertical",
+                      fit: "custom",
+                      layoutTemplate: tmpl.id,
+                      boxes: createLayoutTemplateBoxes(tmpl.id),
+                    },
+                  }), "layout-template");
+                }}
+              >
+                {tmpl.label}
+              </Button>
+            );
+          })}
+          {onOpenLayoutStudio && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 shrink-0 gap-1 rounded-md px-2 text-[11px] hover:bg-accent"
+              onClick={onOpenLayoutStudio}
+              title="Open Visual Layout Studio with draggable positioning boxes"
+            >
+              <LayoutGrid className="size-3" />
+              <span>Studio...</span>
+            </Button>
+          )}
+        </div>
+
+        {/* Center & Right: Playback Transport Controls */}
+        <div className="flex items-center gap-2 sm:gap-3 ml-auto py-0.5">
+          <div className="flex items-center gap-0.5">
+            <ToolButton
+              label={t("preview.previousFrame")}
+              shortcut="←"
+              onClick={() => step(-1)}
+            >
+              <SkipBack className="size-4" />
+            </ToolButton>
+            <Button
+              size="icon-sm"
+              className="size-8 rounded-full shadow-xs"
+              aria-label={playing ? t("preview.pause") : t("preview.play")}
+              onClick={() => void play()}
+            >
+              {playing ? (
+                <Pause className="size-3.5 fill-current" />
+              ) : (
+                <Play className="ml-0.5 size-3.5 fill-current" />
+              )}
+            </Button>
+            <ToolButton label={t("preview.nextFrame")} shortcut="→" onClick={() => step(1)}>
+              <SkipForward className="size-4" />
+            </ToolButton>
+          </div>
+
+          <div className="flex items-center gap-1.5 text-xs tabular-nums">
+            <Select
+              value={String(rate)}
+              onValueChange={(value) => setRate(Number(value))}
+            >
+              <SelectTrigger
+                size="sm"
+                aria-label={t("preview.speed")}
+                className="h-6 w-14 rounded-full border-transparent px-1.5 text-[11px] shadow-none hover:bg-accent tabular-nums"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {[0.5, 0.75, 1, 1.25, 1.5, 2].map((n) => (
+                  <SelectItem key={n} value={String(n)} className="text-xs">
+                    {n}×
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Toggle
+                  size="sm"
+                  aria-label={t("preview.loop")}
+                  pressed={loop}
+                  onPressedChange={setLoop}
+                  className="h-6 w-6 p-0 text-muted-foreground"
+                >
+                  <Repeat className="size-3" />
+                </Toggle>
+              </TooltipTrigger>
+              <TooltipContent>{t("preview.loopTip")}</TooltipContent>
+            </Tooltip>
+
+            {doc.muted && (
+              <VolumeX
+                aria-label={t("preview.muted")}
+                className="size-3 text-muted-foreground"
+              />
+            )}
+
+            <span className="whitespace-nowrap font-mono text-[11px] font-medium pl-1">
+              {timecode(
+                clamp(
+                  toOutput(fxWarp(doc), outputTime(
+                    doc,
+                    Math.min(segmentIndex, doc.segments.length - 1),
+                    time,
+                  )),
+                  0,
+                  finalDuration(doc),
+                ),
+              )}
+              <span className="font-normal text-muted-foreground max-sm:hidden">
+                {" "}
+                / {timecode(finalDuration(doc))}
+              </span>
+            </span>
+          </div>
         </div>
       </div>
       {footer}

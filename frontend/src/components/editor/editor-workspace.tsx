@@ -143,7 +143,8 @@ export function EditorWorkspace({
     [reloadOpen, setReloadOpen] = useState(false),
     [rebuildOpen, setRebuildOpen] = useState(false),
     [backupsOpen, setBackupsOpen] = useState(false),
-    [layoutStudioOpen, setLayoutStudioOpen] = useState(false);
+    [layoutStudioOpen, setLayoutStudioOpen] = useState(false),
+    [theaterMode, setTheaterMode] = useState(false);
   // Older releases kept every opened clip's full undo history in this
   // browser. Shrink those copies; unsaved changes always stay.
   useEffect(() => {
@@ -691,6 +692,8 @@ export function EditorWorkspace({
                 videoRef={videoRef}
                 fxAudio={createPreviewFxAudio}
                 onOpenLayoutStudio={() => setLayoutStudioOpen(true)}
+                theaterMode={theaterMode}
+                onToggleTheaterMode={() => setTheaterMode((prev) => !prev)}
                 footer={
                   asset.aiEditing ? (
                     <AIPrompt
@@ -755,12 +758,17 @@ export function EditorWorkspace({
       {doc && asset?.status === "ready" && (
         // Grows by the FX and music lanes (plus their 4 px gaps) when the draft has them.
         <div
-          className="shrink-0 p-2 lg:h-[var(--studio-timeline-height)]"
+          className={cn(
+            "shrink-0 p-2 transition-all duration-300",
+            theaterMode
+              ? "lg:h-12 overflow-hidden opacity-90 hover:opacity-100"
+              : "lg:h-[var(--studio-timeline-height)]",
+          )}
           style={
             {
               "--studio-timeline-height": `${
-                252 +
-                (doc.hookTitle?.trim() ? 32 : 0) +
+                170 +
+                (doc.hookTitle?.trim() ? 26 : 0) +
                 (doc.fx ? FX_LANE_HEIGHT + 4 : 0) +
                 (doc.fx?.music ? MUSIC_LANE_HEIGHT + 4 : 0)
               }px`,
