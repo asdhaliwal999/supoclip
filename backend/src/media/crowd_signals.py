@@ -92,6 +92,58 @@ def clean_comment_title(comment_text: str, max_chars: int = 60) -> str:
     return cleaned
 
 
+def is_spam_comment(text: str, parsed_timestamps: List[int]) -> bool:
+    """Detect automated timestamp dumps, periodic synthetic intervals, or spam comments."""
+    if not text or not parsed_timestamps:
+        return False
+
+    unique_ts = sorted(set(parsed_timestamps))
+    num_ts = len(unique_ts)
+
+    # Check 1: Periodic synthetic intervals (e.g. 0:00, 0:05, 0:10, 0:15 or 10m intervals)
+    if num_ts >= 3:
+        diffs = [unique_ts[i + 1] - unique_ts[i] for i in range(num_ts - 1)]
+        # If 3 or more consecutive intervals are identical and >= 30 seconds
+        consecutive_equal = 1
+        max_consecutive_equal = 1
+        for i in range(1, len(diffs)):
+            if diffs[i] == diffs[i - 1] and diffs[i] >= 30:
+                consecutive_equal += 1
+                max_consecutive_equal = max(max_consecutive_equal, consecutive_equal)
+            else:
+                consecutive_equal = 1
+        if max_consecutive_equal >= 3:
+            return True
+
+        # If >= 60% of all intervals in a list of >= 4 timestamps are identical
+        from collections import Counter
+        counts = Counter(diffs)
+        most_common_diff, count = counts.most_common(1)[0]
+        if most_common_diff >= 30 and count >= 3 and (count / len(diffs)) >= 0.6:
+            return True
+
+    # Check 2: Dense timestamp dumping with no meaningful descriptive words
+    stripped = TIMESTAMP_REGEX.sub(" ", text)
+    # Extract alphabetic words (ignore pure numbers, symbols, single letters)
+    words = [w for w in re.findall(r"\b[a-zA-Z]{2,}\b", stripped)]
+
+    # If a comment dumps 3+ timestamps but has virtually zero real words
+    if num_ts >= 3 and len(words) < max(2, int(num_ts * 0.5)):
+        return True
+
+    # If a comment has 6+ timestamps and less than 1 word per timestamp
+    if num_ts >= 6 and len(words) < num_ts:
+        return True
+
+    # Check 3: Known spam indicators (crypto/telegram/whatsapp/bot links)
+    lower = text.lower()
+    spam_keywords = ["t.me/", "telegram", "whatsapp", "wa.me/", "crypto", "invest", "subscribe to my", "check out my channel"]
+    if any(kw in lower for kw in spam_keywords):
+        return True
+
+    return False
+
+
 def extract_comment_highlights(
     comments: List[Dict[str, Any]],
     duration_seconds: float = 0.0,
@@ -119,7 +171,9 @@ def extract_comment_highlights(
         if not text:
             continue
         likes = int(comment.get("like_count") or comment.get("likes") or 0)
-        
+
+        comment_matches: List[Tuple[int, int, int]] = []
+        seen_ts = set()
         # Find all timestamp mentions in this comment
         for match in TIMESTAMP_REGEX.finditer(text):
             h1, m1, s1, m2, s2, h3, m3 = match.groups()
@@ -137,14 +191,44 @@ def extract_comment_highlights(
                 ts = hours * 3600 + int(m3 or 0) * 60
             else:
                 continue
-            
+
             # Timestamp must fall within video duration
             if ts < 0 or (duration_seconds > 0 and ts >= duration_seconds):
                 continue
 
+            if ts not in seen_ts:
+                seen_ts.add(ts)
+                comment_matches.append((ts, match.start(), match.end()))
+
+        if not comment_matches:
+            continue
+
+        # Reject spam comments (e.g. robotic 5-minute interval dumps or wordless timestamp lists)
+        if is_spam_comment(text, [m[0] for m in comment_matches]):
+            logger.info("Ignoring spam comment with %d timestamps: %.50s...", len(comment_matches), text)
+            continue
+
+        # For legitimate comments with multiple timestamps (e.g. chapters), associate each
+        # timestamp with its specific line/sentence instead of duplicating the entire comment.
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        for ts, start_idx, end_idx in comment_matches:
+            snippet = ""
+            if len(lines) > 1:
+                for line in lines:
+                    if TIMESTAMP_REGEX.search(line):
+                        try:
+                            line_ts = parse_timestamp_seconds(line)
+                            if line_ts == ts:
+                                snippet = line
+                                break
+                        except Exception:
+                            pass
+            if not snippet:
+                snippet = text
+
             candidates.append({
                 "timestamp": ts,
-                "text": text,
+                "text": snippet,
                 "likes": likes,
                 "author": comment.get("author") or comment.get("author_name") or comment.get("authorDisplayName", ""),
             })

@@ -3,6 +3,7 @@ from src.media.crowd_signals import (
     format_timestamp,
     parse_timestamp_seconds,
     clean_comment_title,
+    is_spam_comment,
     extract_comment_highlights,
     extract_comment_candidate_windows,
     analyze_chat_replay_spikes,
@@ -48,6 +49,50 @@ def test_extract_comment_highlights():
     second = highlights[1]
     assert second["start_seconds"] <= 618 <= second["end_seconds"]
     assert "best joke ever" in second["text"].lower()
+
+
+def test_is_spam_comment():
+    # User's exact robotic 5-minute interval spam comment
+    spam_text = (
+        "0 0:00:00 0:05:00 0:10:00 0:15:00 0:20:00 0:25:00 0:30:00 0:35:00 0:40:00 0:45:00 "
+        "0:50:00 0:55:00 1 1:00:00 1:05:00 1:10:00 1:15:00 1:20:00 1:25:00 1:30:00 1:35:00 "
+        "1:40:00 1:45:00 1:50:00 1:55:00"
+    )
+    from src.media.crowd_signals import TIMESTAMP_REGEX
+    matches = [m.group(0) for m in TIMESTAMP_REGEX.finditer(spam_text)]
+    timestamps = [parse_timestamp_seconds(m) for m in matches if parse_timestamp_seconds(m) is not None]
+    assert len(timestamps) == 24
+    assert is_spam_comment(spam_text, timestamps) is True
+
+    # Multi-timestamp dump without any words
+    dump_text = "01:00 02:00 03:00 04:00"
+    dump_ts = [60, 120, 180, 240]
+    assert is_spam_comment(dump_text, dump_ts) is True
+
+    # Telegram / WhatsApp spam
+    promo_text = "12:30 join crypto group t.me/freecrypto"
+    assert is_spam_comment(promo_text, [750]) is True
+
+    # Legitimate chapter comment with real descriptions
+    legit_chapters = "0:15 Intro\n3:40 The unexpected fail\n8:20 Epic game finale"
+    legit_ts = [15, 220, 500]
+    assert is_spam_comment(legit_chapters, legit_ts) is False
+
+    # Legitimate single highlight comment
+    single_highlight = "14:20 bro this clutch was insane 😂"
+    assert is_spam_comment(single_highlight, [860]) is False
+
+    # Single timestamp alone (valid bookmark)
+    assert is_spam_comment("14:20", [860]) is False
+
+    # Verify extract_comment_highlights completely ignores the spam comment
+    comments = [
+        {"text": spam_text, "like_count": 100},
+        {"text": "14:20 bro this clutch was insane 😂", "like_count": 50},
+    ]
+    results = extract_comment_highlights(comments, duration_seconds=7200, clip_length="auto")
+    assert len(results) == 1
+    assert "clutch was insane" in results[0]["text"]
 
 
 def test_analyze_chat_replay_spikes():
