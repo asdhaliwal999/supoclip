@@ -331,7 +331,7 @@ When a change gives existing users something new to find, add a tour: an entry i
 
 ## Environment Variables
 
-Required in `.env` (root) or `backend/.env`:
+Required in root `.env`:
 
 ```bash
 ASSEMBLY_AI_API_KEY=...              # Required: video transcription

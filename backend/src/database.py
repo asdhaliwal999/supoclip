@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import (
 )
 
 # Load environment variables
+_root_dir = Path(__file__).resolve().parent.parent.parent
+load_dotenv(_root_dir / ".env")
 load_dotenv()
 
 DEFAULT_DATABASE_URL = os.getenv(

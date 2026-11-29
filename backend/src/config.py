@@ -5,11 +5,10 @@ import os
 
 from .runtime_settings import get_cached_setting, setting_prefers_admin
 
-# Load backend/.env and project root .env
+# Load project root .env
+_root_dir = Path(__file__).resolve().parent.parent.parent
+load_dotenv(_root_dir / ".env")
 load_dotenv()
-_backend_dir = Path(__file__).resolve().parent.parent
-load_dotenv(_backend_dir / ".env")
-load_dotenv(_backend_dir.parent / ".env")
 
 _config_override = None
 LOCAL_OLLAMA_BASE_URL = "http://localhost:11434/v1"
