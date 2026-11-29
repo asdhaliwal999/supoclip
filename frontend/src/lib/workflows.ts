@@ -292,6 +292,14 @@ export type WorkflowMeta = {
   why?: string;
   /** A spare moment that replaced a selected one the visual check dropped. */
   reserve?: boolean;
+  detection_source?: "transcript" | "comment" | "chat" | string;
+  sample_comment?: string;
+  comment_author?: string;
+  comment_likes?: number;
+  anchor_timestamp?: number;
+  chat_rate?: number;
+  top_emoji?: string;
+  mood?: string;
   // recap / trailer
   points?: WorkflowMetaPoint[];
   beats?: WorkflowMetaBeat[];
@@ -303,6 +311,30 @@ export type WorkflowClipFields = {
   part_number?: number | null;
   workflow_meta?: WorkflowMeta;
 };
+
+/** Identifies whether a clip was derived from a viewer timestamp comment, live chat spike, or transcript. */
+export function getClipSource(clip: WorkflowClipFields & { hook_type?: string | null; reasoning?: string | null }): "comment" | "chat" | "transcript" {
+  const metaSource = clip.workflow_meta?.detection_source;
+  if (metaSource === "comment" || metaSource === "chat" || metaSource === "transcript") {
+    return metaSource;
+  }
+  if (clip.hook_type === "Viewer Favorite" || clip.reasoning?.toLowerCase().includes("viewer comment")) {
+    return "comment";
+  }
+  if (clip.hook_type?.toLowerCase().startsWith("chat") || clip.reasoning?.toLowerCase().includes("live chat")) {
+    return "chat";
+  }
+  return "transcript";
+}
+
+/** Returns the original user comment that highlighted this clip, if available. */
+export function getOriginalComment(clip: WorkflowClipFields & { hook_title?: string | null; hook_type?: string | null; reasoning?: string | null }): string | null {
+  if (clip.workflow_meta?.sample_comment) return clip.workflow_meta.sample_comment;
+  if (getClipSource(clip) === "comment" && clip.hook_title) {
+    return clip.hook_title;
+  }
+  return null;
+}
 
 /** Workflow fields on a task from `GET /tasks/{id}`. */
 export type WorkflowTaskFields = {

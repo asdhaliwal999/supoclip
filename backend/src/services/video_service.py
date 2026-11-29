@@ -2241,6 +2241,8 @@ class VideoService:
                                     "workflow_meta": {
                                         "detection_source": "comment",
                                         "sample_comment": sample,
+                                        "comment_author": cm.get("author") or "",
+                                        "comment_likes": cm.get("likes") or 0,
                                         "hook_title": hook_title,
                                         "anchor_timestamp": cm.get("anchor_timestamp"),
                                     },
@@ -2284,6 +2286,8 @@ class VideoService:
                                     "workflow_meta": {
                                         "detection_source": "chat",
                                         "hook_title": cs.get("hook_title"),
+                                        "mood": cs.get("hook_type"),
+                                        "reasoning": cs.get("reasoning"),
                                     },
                                 }
                             )
@@ -2295,45 +2299,62 @@ class VideoService:
                     seg, transcript_data
                 )
 
-            if crowd_segments:
-                deduped = []
-                for s in segments_json:
-                    try:
-                        s_start = parse_timestamp_to_seconds(str(s.get("start_time", 0)))
-                        s_end = parse_timestamp_to_seconds(str(s.get("end_time", 0)))
-                    except Exception:
-                        deduped.append(s)
-                        continue
-                    overlap = False
-                    for c in crowd_segments:
-                        try:
-                            c_start = parse_timestamp_to_seconds(str(c.get("start_time", 0)))
-                            c_end = parse_timestamp_to_seconds(str(c.get("end_time", 0)))
-                            inter = max(0.0, min(s_end, c_end) - max(s_start, c_start))
-                            if inter > 0.5 * min(s_end - s_start, c_end - c_start, 30.0):
-                                overlap = True
-                                break
-                        except Exception:
-                            pass
-                    if not overlap:
-                        deduped.append(s)
-                segments_json = crowd_segments + deduped
+        # Ensure all transcript-derived segments are marked with detection_source
+        for s in segments_json:
+            if not s.get("detection_source"):
+                s["detection_source"] = "transcript"
+            if not s.get("workflow_meta"):
+                s["workflow_meta"] = {"detection_source": "transcript"}
+            elif isinstance(s.get("workflow_meta"), dict) and "detection_source" not in s["workflow_meta"]:
+                s["workflow_meta"]["detection_source"] = "transcript"
 
-        clip_limit = max_final_clips_for_duration(file_duration, runtime_config.max_clips)
-        if processing_mode == "fast":
-            clip_limit = min(clip_limit, runtime_config.fast_mode_max_clips)
-        if max_clips is not None:
-            # The creator's count replaces the length-based default, up to the server's limit.
-            clip_limit = min(max_clips, max(clip_limit, runtime_config.max_clips))
         if crowd_segments:
-            clip_limit = min(
-                max(clip_limit, len(crowd_segments) + (1 if segments_json else 0)),
-                runtime_config.max_clips,
-            )
+            comment_segments = [s for s in crowd_segments if s.get("detection_source") == "comment"]
+            chat_segments = [s for s in crowd_segments if s.get("detection_source") == "chat"]
+
+            # Deduplicate transcript segments that strongly overlap with community-marked moments
+            deduped_transcript = []
+            for s in segments_json:
+                try:
+                    s_start = parse_timestamp_to_seconds(str(s.get("start_time", 0)))
+                    s_end = parse_timestamp_to_seconds(str(s.get("end_time", 0)))
+                except Exception:
+                    deduped_transcript.append(s)
+                    continue
+                overlap = False
+                for c in crowd_segments:
+                    try:
+                        c_start = parse_timestamp_to_seconds(str(c.get("start_time", 0)))
+                        c_end = parse_timestamp_to_seconds(str(c.get("end_time", 0)))
+                        inter = max(0.0, min(s_end, c_end) - max(s_start, c_start))
+                        if inter > 0.5 * min(s_end - s_start, c_end - c_start, 30.0):
+                            overlap = True
+                            break
+                    except Exception:
+                        pass
+                if not overlap:
+                    deduped_transcript.append(s)
+
+            # Budget clips from each active detection source independently (e.g. up to 10 comments,
+            # up to 10 chat spikes, up to 10 transcript highlights = up to 30 clips total).
+            per_source_target = max_clips if max_clips is not None else runtime_config.max_clips
+            selected_comments = comment_segments[:per_source_target]
+            selected_chat = chat_segments[:per_source_target]
+            selected_transcript = deduped_transcript[:per_source_target]
+
+            segments_json = selected_comments + selected_chat + selected_transcript
+            clip_limit = len(segments_json)
+        else:
+            clip_limit = max_final_clips_for_duration(file_duration, runtime_config.max_clips)
+            if processing_mode == "fast":
+                clip_limit = min(clip_limit, runtime_config.fast_mode_max_clips)
+            if max_clips is not None:
+                clip_limit = min(max_clips, max(clip_limit, runtime_config.max_clips))
+
         # Retain a bounded reserve until picture checks finish, so a rejected
         # slate can be replaced by the next already-ranked candidate.
         if not prepared_segments:
-            segments_json = segments_json[: min(24, max(1, clip_limit) * 2)]
+            segments_json = segments_json[: min(60, max(1, clip_limit) * 2)]
 
         if not segments_json:
             if not analyze_transcript and (analyze_comments or analyze_chat):

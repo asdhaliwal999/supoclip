@@ -20,7 +20,7 @@ import { formatClipDuration } from "@/lib/generations";
 import { DELAY_MESSAGE_KEYS, isDownloadRecovery } from "@/lib/download-recovery";
 import { estimateRemainingSeconds, isDownloadOverdue, seriesEtaRange, type EtaPhase } from "@/lib/processing-eta";
 import { cn } from "@/lib/utils";
-import { SINGLE_OUTPUT, type SourceRange, type Workflow, type WorkflowClipFields } from "@/lib/workflows";
+import { SINGLE_OUTPUT, getClipSource, getOriginalComment, type SourceRange, type Workflow, type WorkflowClipFields } from "@/lib/workflows";
 
 export interface WallClip extends WorkflowClipFields {
   id: string;
@@ -30,6 +30,7 @@ export interface WallClip extends WorkflowClipFields {
   duration: number;
   text: string;
   relevance_score: number;
+  reasoning?: string;
   clip_order: number;
   video_url: string;
   virality_score: number;
@@ -107,6 +108,8 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
   const t = useTranslations("task");
   const title = clipTitle(clip, t);
   const why = clip.workflow_meta?.why;
+  const source = getClipSource(clip);
+  const originalComment = getOriginalComment(clip);
   return (
     <article className="group @container animate-rise">
       <button
@@ -124,11 +127,19 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
             <span className="absolute left-2 top-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur">
               {partTotal ? t("partOf", { n: clip.part_number, total: partTotal }) : t("partLabel", { n: clip.part_number })}
             </span>
-          ) : best && (
+          ) : best ? (
             <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-foreground shadow">
               <Flame className="size-3" />{t("topPick")}
             </span>
-          )}
+          ) : source === "comment" ? (
+            <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-sky-600/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow backdrop-blur">
+              <MessageSquare className="size-3" />Comment
+            </span>
+          ) : source === "chat" ? (
+            <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-amber-600/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow backdrop-blur">
+              🔥 Chat
+            </span>
+          ) : null}
           {showsScore(clip) && (
             <span className="absolute right-2 top-2 rounded-full bg-black/55 text-white backdrop-blur">
               <ScoreRing score={clip.virality_score} size={36} />
@@ -152,6 +163,14 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
           <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{title}</h3>
         )}
         <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{clip.start_time} – {clip.end_time}</p>
+        {originalComment && (
+          <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-xs">
+            <MessageSquare className="mt-0.5 size-3 shrink-0 text-sky-500" />
+            <p className="line-clamp-2 text-[11px] italic leading-tight text-foreground/80" title={originalComment}>
+              &ldquo;{originalComment}&rdquo;
+            </p>
+          </div>
+        )}
         <div className="mt-2 flex items-center gap-1">
           <Button size="sm" variant="outline" className="h-7 flex-1 px-2 text-xs" onClick={onDownload} disabled={busy} aria-label={t("downloadNamed", { title })}>
             {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Download className="size-3.5" />}<span className="hidden @min-[190px]:inline">{t("download")}</span>
@@ -284,6 +303,37 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                         </div>
                       ))}
                     </div>}
+                  </section>
+                )}
+                {clip && getOriginalComment(clip) && (
+                  <section className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-4">
+                    <div className="flex items-center justify-between text-xs font-semibold text-sky-600 dark:text-sky-400">
+                      <span className="flex items-center gap-1.5">
+                        <MessageSquare className="size-4" /> Viewer Comment Highlight
+                      </span>
+                      {clip.workflow_meta?.comment_likes ? (
+                        <span className="tabular-nums font-medium text-muted-foreground">
+                          {clip.workflow_meta.comment_likes} likes
+                        </span>
+                      ) : null}
+                    </div>
+                    <blockquote className="mt-2 text-sm font-medium italic text-foreground">
+                      &ldquo;{getOriginalComment(clip)}&rdquo;
+                    </blockquote>
+                    {clip.workflow_meta?.comment_author ? (
+                      <p className="mt-1.5 text-xs text-muted-foreground">— @{clip.workflow_meta.comment_author}</p>
+                    ) : null}
+                  </section>
+                )}
+
+                {clip && getClipSource(clip) === "chat" && (
+                  <section className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                      <Flame className="size-4" /> Live Chat Reaction Spike
+                    </div>
+                    <p className="mt-1.5 text-sm text-foreground">
+                      {clip.reasoning || "Live chat reaction spike detected during stream."}
+                    </p>
                   </section>
                 )}
 

@@ -1001,7 +1001,12 @@ class TaskService(ClipEditingMixin):
                         clip_info = await run_in_thread(
                             restore_clip_timeline, clip_info, time_map, segment
                         )
-                    workflow_fields: Dict[str, Any] = {}
+                    meta = copy.deepcopy(segment.get("workflow_meta") or {})
+                    workflow_fields: Dict[str, Any] = {
+                        "workflow_role": segment.get("workflow_role"),
+                        "part_number": segment.get("part_number"),
+                        "workflow_meta": meta or None,
+                    }
                     if segment.get("hook_type") == "fallback":
                         # The segment spans the stretch the render looked in; the labels show what the clip plays.
                         played = source_range_bounds(normalize_source_ranges(clip_info.get("keep_ranges")))
@@ -1014,16 +1019,11 @@ class TaskService(ClipEditingMixin):
                         if bounds:
                             clip_info["start_time"] = seconds_to_mmss(bounds[0])
                             clip_info["end_time"] = seconds_to_mmss(bounds[1])
-                        meta = copy.deepcopy(segment.get("workflow_meta") or {})
                         group_output_starts = clip_info.get("group_output_starts") or []
                         fill_output_starts(meta.get("points"), group_output_starts)
                         fill_output_starts(meta.get("beats"), group_output_starts)
                         rendered_meta.append((segment, group_output_starts))
-                        workflow_fields = {
-                            "workflow_role": segment.get("workflow_role"),
-                            "part_number": segment.get("part_number"),
-                            "workflow_meta": meta or None,
-                        }
+                        workflow_fields["workflow_meta"] = meta or None
 
                     async with session_lock:
                         async with self._processing_transaction(task_id):

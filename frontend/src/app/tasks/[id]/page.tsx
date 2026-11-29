@@ -56,14 +56,17 @@ import {
   Clock,
   Edit2,
   ExternalLink,
+  Flame,
   Link2Off,
   Loader2,
+  MessageSquare,
   MessageSquareText,
   MoreHorizontal,
   PauseCircle,
   RotateCcw,
   Settings2,
   Share2,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -83,6 +86,7 @@ import { intlLocale } from "@/i18n/config";
 import { timeAgoLabel } from "@/lib/generations";
 import { VIDEO_SOURCE_LABELS, VideoSourceIcon, videoSourceKind, type VideoSourceKind } from "@/components/video-source-icon";
 import { cn } from "@/lib/utils";
+import { getClipSource } from "@/lib/workflows";
 import { formatClock } from "@/lib/source-range";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { ClipPostList, ClipPublishButton, useSocialPostToasts } from "@/components/clip-publisher";
@@ -1263,19 +1267,127 @@ export default function TaskPage() {
             {lockedPreview && preview && (
               <PreviewBanner preview={preview} onUnlock={askToUnlock} unlocking={previewUnlock.unlocking} />
             )}
-            <div data-tour="task-clips" className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-              {sortedClips.map((clip, index) => lockedPreview && index === 0 ? <div key={clip.id} data-tour="preview-clip">{renderTile(clip, index)}</div> : renderTile(clip, index))}
-              {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
-                <LockedMomentTile
-                  key={moment.position}
-                  moment={moment}
-                  sourceUrl={task?.source_url}
-                  backdropVideo={sortedClips[0] ? getClipUrl(sortedClips[0].video_url, sortedClips[0].filename) : null}
-                  index={index}
-                  onUnlock={askToUnlock}
-                />
-              ))}
-            </div>
+            {(() => {
+              const commentClips = sortedClips.filter((c) => getClipSource(c) === "comment");
+              const chatClips = sortedClips.filter((c) => getClipSource(c) === "chat");
+              const transcriptClips = sortedClips.filter((c) => getClipSource(c) === "transcript");
+              const hasMultipleSources = [commentClips.length > 0, chatClips.length > 0, transcriptClips.length > 0].filter(Boolean).length > 1;
+
+              return (
+                <div data-tour="task-clips" className="space-y-10">
+                  {commentClips.length > 0 && (
+                    <section className="space-y-4">
+                      <div className="flex items-center justify-between border-b border-border/70 pb-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex size-8 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                            <MessageSquare className="size-4" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h2 className="text-base font-semibold">Viewer Comment Highlights</h2>
+                              <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-xs font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
+                                {commentClips.length} {commentClips.length === 1 ? "clip" : "clips"}
+                              </span>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              Moments anchored to viewer timestamps and top audience comments
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                        {commentClips.map((clip) => {
+                          const idx = sortedClips.findIndex((c) => c.id === clip.id);
+                          return lockedPreview && idx === 0 ? (
+                            <div key={clip.id} data-tour="preview-clip">{renderTile(clip, idx)}</div>
+                          ) : (
+                            renderTile(clip, idx)
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {chatClips.length > 0 && (
+                    <section className="space-y-4">
+                      <div className="flex items-center justify-between border-b border-border/70 pb-2.5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex size-8 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                            <Flame className="size-4" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <h2 className="text-base font-semibold">Live Chat Reactions</h2>
+                              <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                                {chatClips.length} {chatClips.length === 1 ? "clip" : "clips"}
+                              </span>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              Viral moments detected from live chat emoji reactions and message bursts
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                        {chatClips.map((clip) => {
+                          const idx = sortedClips.findIndex((c) => c.id === clip.id);
+                          return lockedPreview && idx === 0 ? (
+                            <div key={clip.id} data-tour="preview-clip">{renderTile(clip, idx)}</div>
+                          ) : (
+                            renderTile(clip, idx)
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+
+                  {transcriptClips.length > 0 && (
+                    <section className="space-y-4">
+                      {(hasMultipleSources || commentClips.length > 0 || chatClips.length > 0) && (
+                        <div className="flex items-center justify-between border-b border-border/70 pb-2.5">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex size-8 items-center justify-center rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400">
+                              <Sparkles className="size-4" />
+                            </div>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <h2 className="text-base font-semibold">AI Transcript Highlights</h2>
+                                <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-xs font-semibold text-violet-600 dark:text-violet-400 tabular-nums">
+                                  {transcriptClips.length} {transcriptClips.length === 1 ? "clip" : "clips"}
+                                </span>
+                              </div>
+                              <p className="text-xs text-muted-foreground">
+                                Key moments and punchy segments detected from spoken audio
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                      <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                        {transcriptClips.map((clip) => {
+                          const idx = sortedClips.findIndex((c) => c.id === clip.id);
+                          return lockedPreview && idx === 0 ? (
+                            <div key={clip.id} data-tour="preview-clip">{renderTile(clip, idx)}</div>
+                          ) : (
+                            renderTile(clip, idx)
+                          );
+                        })}
+                        {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
+                          <LockedMomentTile
+                            key={moment.position}
+                            moment={moment}
+                            sourceUrl={task?.source_url}
+                            backdropVideo={sortedClips[0] ? getClipUrl(sortedClips[0].video_url, sortedClips[0].filename) : null}
+                            index={index}
+                            onUnlock={askToUnlock}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </div>
+              );
+            })()}
           </>
         )}
       </div>

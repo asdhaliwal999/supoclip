@@ -146,6 +146,7 @@ def extract_comment_highlights(
                 "timestamp": ts,
                 "text": text,
                 "likes": likes,
+                "author": comment.get("author") or comment.get("author_name") or comment.get("authorDisplayName", ""),
             })
 
     if not candidates:
@@ -209,6 +210,8 @@ def extract_comment_highlights(
             "window_start_str": format_timestamp(win_start),
             "window_end_str": format_timestamp(win_end),
             "text": best_cand["text"],
+            "author": best_cand.get("author", ""),
+            "likes": total_likes,
             "hook_title": hook_title,
             "relevance_score": min(1.0, 0.70 + (score / 300.0)),
             "reasoning": f"Highlighted by viewer comments ({total_likes} likes, {duplicate_count} mentions)",

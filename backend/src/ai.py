@@ -1471,7 +1471,7 @@ def get_model_fallback_chain(primary_model_name: str | None = None) -> list[str]
     Google models starting with the selected model.
     """
     runtime_config = get_config()
-    primary = primary_model_name or runtime_config.llm
+    primary = primary_model_name or getattr(runtime_config, "llm", None) or "google:gemini-3.5-flash-lite"
     provider, _ = _split_llm_name(primary)
 
     custom = os.getenv("AI_FALLBACK_MODELS")
@@ -1529,7 +1529,7 @@ async def _run_transcript_analysis(
         timeout_seconds = TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS
 
     runtime_config = get_config()
-    initial_model = configured_model or runtime_config.llm
+    initial_model = configured_model or getattr(runtime_config, "llm", None) or "google:gemini-3.5-flash-lite"
     fallback_chain = get_model_fallback_chain(initial_model)
     # Prefer models that have not hit daily quota exhaustion
     active_chain = [m for m in fallback_chain if m not in _exhausted_daily_models]
@@ -2395,7 +2395,7 @@ async def refine_comment_highlight_with_llm(
         agent = Agent[None, RefinedCommentHighlight](
             model=_build_transcript_model(runtime_config),
             output_type=NativeOutput(RefinedCommentHighlight, strict=True)
-            if _uses_native_output(runtime_config.llm)
+            if _uses_native_output(getattr(runtime_config, "llm", None) or "google:gemini-3.5-flash-lite")
             else RefinedCommentHighlight,
             retries=2,
         )
