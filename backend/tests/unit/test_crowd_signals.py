@@ -75,6 +75,12 @@ def test_analyze_chat_replay_spikes():
     titles = " ".join(s["hook_title"] for s in spikes)
     assert "Hype" in titles or "Funny" in titles
 
+    # Chat clips must not burn their title into the video as a hook title
+    from src.media.render_ranges import burned_hook_title
+    for s in spikes:
+        assert s.get("burn_hook_title") is False
+        assert burned_hook_title(s) is None
+
 
 def test_workflow_options_crowd_signals():
     from src.workflows.options import parse_workflow_request

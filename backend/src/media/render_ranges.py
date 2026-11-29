@@ -333,7 +333,10 @@ def rendered_duration(keep: Sequence[Range], offsets: Sequence[float]) -> float:
 
 def burned_hook_title(segment: Dict[str, Any]) -> Optional[str]:
     """The title to burn in. A clip whose creator turned titles off keeps its name in the app."""
-    if (segment.get("workflow_meta") or {}).get("burn_hook_title") is False:
+    meta = segment.get("workflow_meta") or {}
+    if meta.get("burn_hook_title") is False:
+        return None
+    if segment.get("detection_source") == "chat" or meta.get("detection_source") == "chat":
         return None
     return segment.get("hook_title")
 

@@ -394,6 +394,11 @@ def analyze_chat_replay_spikes(
                 "virality_score": score,
                 "hook_type": f"Chat {mood}",
                 "detection_source": "chat",
+                "burn_hook_title": False,
+                "workflow_meta": {
+                    "detection_source": "chat",
+                    "burn_hook_title": False,
+                },
             })
 
     if not spikes:

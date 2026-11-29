@@ -2287,6 +2287,7 @@ class VideoService:
                                         "hook_title": cs.get("hook_title"),
                                         "mood": cs.get("hook_type"),
                                         "reasoning": cs.get("reasoning"),
+                                        "burn_hook_title": False,
                                     },
                                 }
                             )
