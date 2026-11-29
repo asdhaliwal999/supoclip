@@ -35,6 +35,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { LayoutTemplateThumbnail } from "./layout-template-thumbnail";
 import {
   BOX_COLORS,
   DEFAULT_EFFECTS,
@@ -852,8 +853,8 @@ export function Inspector({
                         size="sm"
                         variant={active ? "default" : "outline"}
                         className={cn(
-                          "h-auto flex-col items-start px-2 py-1.5 text-left text-xs",
-                          active && "ring-1 ring-primary",
+                          "h-auto flex items-center gap-2 p-1.5 text-left text-xs transition-all",
+                          active ? "ring-1 ring-primary shadow-xs" : "hover:border-foreground/30",
                         )}
                         onClick={() => {
                           update((d) => ({
@@ -867,11 +868,24 @@ export function Inspector({
                             },
                           }), "layout-template");
                         }}
+                        title={tmpl.description}
                       >
-                        <span className="font-semibold">{tmpl.name}</span>
-                        <span className="line-clamp-1 text-[10px] text-muted-foreground font-normal">
-                          {tmpl.description}
-                        </span>
+                        <LayoutTemplateThumbnail
+                          templateId={tmpl.id}
+                          active={active}
+                          size="md"
+                        />
+                        <div className="flex-1 min-w-0 flex flex-col justify-center">
+                          <span className="font-semibold leading-tight line-clamp-1">{tmpl.name}</span>
+                          <span
+                            className={cn(
+                              "line-clamp-2 text-[10px] leading-tight pt-0.5",
+                              active ? "text-primary-foreground/80 font-normal" : "text-muted-foreground font-normal"
+                            )}
+                          >
+                            {tmpl.description}
+                          </span>
+                        </div>
                       </Button>
                     );
                   })}

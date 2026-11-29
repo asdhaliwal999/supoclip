@@ -3,10 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
-  Columns3,
   FlipHorizontal,
-  Grid2X2,
-  Maximize2,
   Move,
   Pause,
   Play,
@@ -37,6 +34,7 @@ import {
   type LayoutBox,
 } from "@/lib/editor/document";
 import { cn } from "@/lib/utils";
+import { LayoutTemplateThumbnail } from "./layout-template-thumbnail";
 
 interface LayoutStudioDialogProps {
   open: boolean;
@@ -484,17 +482,18 @@ export function LayoutStudioDialog({
                   type="button"
                   onClick={() => applyTemplate(tmpl.id)}
                   className={cn(
-                    "flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all",
+                    "flex shrink-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all",
                     active
                       ? "border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-semibold shadow-xs"
                       : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-accent hover:text-foreground"
                   )}
                   title={tmpl.description}
                 >
-                  {tmpl.boxCount === 1 && <Maximize2 className="size-3.5" />}
-                  {tmpl.boxCount === 2 && <SplitSquareVertical className="size-3.5" />}
-                  {tmpl.boxCount === 3 && <Columns3 className="size-3.5" />}
-                  {tmpl.boxCount === 4 && <Grid2X2 className="size-3.5" />}
+                  <LayoutTemplateThumbnail
+                    templateId={tmpl.id}
+                    active={active}
+                    size="sm"
+                  />
                   <span>{tmpl.name}</span>
                 </button>
               );
