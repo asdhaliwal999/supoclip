@@ -767,8 +767,8 @@ export function EditorWorkspace({
           style={
             {
               "--studio-timeline-height": `${
-                170 +
-                (doc.hookTitle?.trim() ? 26 : 0) +
+                260 +
+                (doc.hookTitle?.trim() ? 32 : 0) +
                 (doc.fx ? FX_LANE_HEIGHT + 4 : 0) +
                 (doc.fx?.music ? MUSIC_LANE_HEIGHT + 4 : 0)
               }px`,

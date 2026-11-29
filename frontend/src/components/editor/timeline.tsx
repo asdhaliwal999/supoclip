@@ -437,7 +437,19 @@ export function Timeline({
           )}
           {doc.fx?.music && header(<Music className="size-4" />, t("fxTimeline.musicLane"), TRACK.music)}
         </div>
-        <div ref={scroller} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
+        <div
+          ref={scroller}
+          className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+          onWheel={(e) => {
+            // Forward vertical wheel scrolling to parent container so mouse wheel works anywhere over lanes
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && !e.shiftKey) {
+              const parent = scroller.current?.parentElement;
+              if (parent && parent.scrollHeight > parent.clientHeight) {
+                parent.scrollTop += e.deltaY;
+              }
+            }
+          }}
+        >
           <div ref={lanes} className="relative space-y-1" style={{ width: `${zoom * 100}%` }}>
             <div className="relative h-7 cursor-ew-resize select-none" {...scrubbing}>
               {ticks.map((tick) => (
