@@ -545,28 +545,34 @@ export function LayoutStudioDialog({
                 onPause={() => setPlaying(false)}
               />
 
-              {/* Bounding Boxes Overlaid on Source Video */}
-              {boxes.map((box, idx) => {
-                const isSelected = box.id === selectedBoxId;
-                const color = box.color || BOX_COLORS[idx % BOX_COLORS.length];
-                return (
-                  <div
-                    key={box.id}
-                    onPointerDown={(e) => startDrag(e, box.id, null)}
-                    style={{
-                      left: `${box.x * 100}%`,
-                      top: `${box.y * 100}%`,
-                      width: `${box.w * 100}%`,
-                      height: `${box.h * 100}%`,
-                      borderColor: color,
-                    }}
-                    className={cn(
-                      "absolute border-2 cursor-move transition-shadow flex flex-col justify-between select-none",
-                      isSelected
-                        ? "shadow-[0_0_15px_rgba(16,185,129,0.35)] ring-1 ring-white/50"
-                        : "opacity-80 hover:opacity-100"
-                    )}
-                  >
+              {/* Bounding Boxes Overlaid on Source Video (smallest box on top) */}
+              {[...boxes]
+                .sort((a, b) => (b.w * b.h) - (a.w * a.h))
+                .map((box, idx) => {
+                  const isSelected = box.id === selectedBoxId;
+                  const color = box.color || BOX_COLORS[idx % BOX_COLORS.length];
+                  const area = Math.min(1, Math.max(0.001, box.w * box.h));
+                  // Smaller boxes get higher base z-index so they can be clicked and dragged over larger background boxes
+                  const zIndex = (isSelected ? 60 : 10) + Math.round((1 - area) * 40);
+                  return (
+                    <div
+                      key={box.id}
+                      onPointerDown={(e) => startDrag(e, box.id, null)}
+                      style={{
+                        left: `${box.x * 100}%`,
+                        top: `${box.y * 100}%`,
+                        width: `${box.w * 100}%`,
+                        height: `${box.h * 100}%`,
+                        borderColor: color,
+                        zIndex,
+                      }}
+                      className={cn(
+                        "absolute border-2 cursor-move transition-shadow flex flex-col justify-between select-none",
+                        isSelected
+                          ? "shadow-[0_0_15px_rgba(16,185,129,0.35)] ring-1 ring-white/50"
+                          : "opacity-80 hover:opacity-100"
+                      )}
+                    >
                     {/* Badge on Top Left */}
                     <div className="absolute -top-3 left-1 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md pointer-events-none"
                          style={{ backgroundColor: color }}>
