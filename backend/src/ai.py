@@ -37,14 +37,14 @@ IDEAL_CLIP_MAX_SECONDS = 50
 MIN_ACCEPTED_CLIP_SECONDS = 15
 MAX_ACCEPTED_CLIP_SECONDS = 60
 TRANSCRIPT_ANALYSIS_CACHE_VERSION = "windowed-rerank-v6"
-TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS = 5
+TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS = 3
 TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS = 600
 # Long transcripts are analysed in overlapping windows so every part of the
 # source gets the model's full attention; candidates are then reranked together.
 ANALYSIS_WINDOW_SECONDS = 12 * 60
 ANALYSIS_WINDOW_OVERLAP_SECONDS = 2 * 60
 ANALYSIS_SINGLE_WINDOW_MAX_SECONDS = 15 * 60
-ANALYSIS_WINDOW_CONCURRENCY = int(os.getenv("AI_CONCURRENCY", "2"))
+ANALYSIS_WINDOW_CONCURRENCY = int(os.getenv("AI_CONCURRENCY", "3"))
 ANALYSIS_WINDOW_SEGMENT_TARGET = "3-5"
 # Wall-clock budget for all windows together. Each window additionally keeps
 # its own TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS budget once it starts running.
@@ -1453,6 +1453,42 @@ def _is_transient_model_error(error: Exception) -> bool:
     return False
 
 
+DEFAULT_GOOGLE_FALLBACK_MODELS: tuple[str, ...] = (
+    "google:gemini-3.5-flash",
+    "google:gemini-3.6-flash",
+    "google:gemini-3.5-flash-lite",
+    "google:gemini-3.1-flash-lite",
+    "google:gemini-3.1-flash-lite-preview",
+)
+
+_exhausted_daily_models: set[str] = set()
+
+
+def get_model_fallback_chain(primary_model_name: str | None = None) -> list[str]:
+    """Return an ordered list of models to try, starting with the primary model.
+
+    If AI_FALLBACK_MODELS is set in the environment, it uses that comma-separated list.
+    Otherwise, if the provider is Google, it returns the prioritized chain of free-tier
+    Google models starting with the selected model.
+    """
+    runtime_config = get_config()
+    primary = primary_model_name or runtime_config.llm
+    provider, _ = _split_llm_name(primary)
+
+    custom = os.getenv("AI_FALLBACK_MODELS")
+    if custom:
+        chain = [m.strip() for m in custom.split(",") if m.strip()]
+        if primary in chain:
+            chain.remove(primary)
+        return [primary] + chain
+
+    if provider in {"google", "google-gla"}:
+        chain = [m for m in DEFAULT_GOOGLE_FALLBACK_MODELS if m != primary]
+        return [primary] + chain
+
+    return [primary]
+
+
 def _is_daily_quota_exhausted(error: Exception) -> tuple[bool, str]:
     """Check if an error represents an unrecoverable daily quota limit rather than a temporary burst."""
     body = getattr(error, "body", None)
@@ -1482,8 +1518,9 @@ async def _run_transcript_analysis(
     agent: Agent,
     prompt: str,
     timeout_seconds: Optional[float] = None,
+    configured_model: Optional[str] = None,
 ) -> Any:
-    """Retry temporary failures on the configured model within one overall budget.
+    """Retry temporary failures and fail over to fallback models on rate limits.
 
     Agent output retries handle schema repair, not HTTP failures. Retrying only
     the model step preserves completed downloads and transcription. SDK retries
@@ -1491,11 +1528,31 @@ async def _run_transcript_analysis(
     """
     if timeout_seconds is None:
         timeout_seconds = TRANSCRIPT_ANALYSIS_TIMEOUT_SECONDS
+
+    runtime_config = get_config()
+    initial_model = configured_model or runtime_config.llm
+    fallback_chain = get_model_fallback_chain(initial_model)
+    # Prefer models that have not hit daily quota exhaustion
+    active_chain = [m for m in fallback_chain if m not in _exhausted_daily_models]
+    if not active_chain:
+        active_chain = list(fallback_chain)
+
+    model_index = 0
+    current_model = active_chain[model_index]
+
     try:
         async with asyncio.timeout(timeout_seconds):
             for attempt in range(1, TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS + 1):
                 try:
-                    result = await agent.run(prompt)
+                    if current_model != initial_model:
+                        model_obj = _build_transcript_model(runtime_config, current_model)
+                        try:
+                            result = await agent.run(prompt, model=model_obj)
+                        except TypeError:
+                            result = await agent.run(prompt)
+                    else:
+                        result = await agent.run(prompt)
+
                     if hasattr(result, "response"):
                         logger.info("AI analysis completed using model %s", result.response.model_name)
                     return result
@@ -1507,15 +1564,36 @@ async def _run_transcript_analysis(
                     if status == 429:
                         exhausted, reason = _is_daily_quota_exhausted(error)
                         if exhausted:
-                            logger.error(
-                                "AI analysis quota exhausted (%s); aborting retries. "
-                                "Use a production model (e.g. gemini-3.5-flash) or configure another LLM provider.",
+                            _exhausted_daily_models.add(current_model)
+                            logger.warning(
+                                "AI model %s reached daily quota limit (%s)",
+                                current_model,
                                 reason,
                             )
+
+                        # Fail over to the next fallback model in the chain if one is available
+                        if model_index + 1 < len(active_chain):
+                            model_index += 1
+                            next_model = active_chain[model_index]
+                            logger.warning(
+                                "Rate limit/quota reached on %s; failing over to fallback model %s (attempt %d/%d)",
+                                current_model,
+                                next_model,
+                                attempt,
+                                TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS,
+                            )
+                            current_model = next_model
+                            continue
+
+                        # If all available fallback models have exhausted their daily quota, abort immediately
+                        if exhausted:
+                            logger.error(
+                                "AI analysis quota exhausted across all available fallback models: %s",
+                                active_chain,
+                            )
                             raise RuntimeError(
-                                f"The AI analysis service daily quota has been exceeded ({reason}). "
-                                "Please switch to a model with available quota (e.g. gemini-3.5-flash) "
-                                "or configure a different LLM provider."
+                                f"All AI analysis models have exceeded their Free Tier quota ({reason}). "
+                                "Please switch provider or configure a different API key."
                             ) from None
 
                     if attempt == TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS:
@@ -1530,8 +1608,7 @@ async def _run_transcript_analysis(
                             "several attempts. Please try again shortly."
                         ) from None
 
-                    # If rate-limited (HTTP 429), back off progressively (10s, 20s, 40s, 60s)
-                    # to allow the provider's 60-second rate-limit window to reset.
+                    # If rate-limited (HTTP 429) on the final model, back off progressively
                     if status == 429:
                         delay = min(60.0, 10.0 * (2 ** (attempt - 1)) + random.uniform(1.0, 3.0))
                     else:
@@ -1539,8 +1616,9 @@ async def _run_transcript_analysis(
 
                     # Do not log provider bodies: they may contain transcript data.
                     logger.warning(
-                        "Temporary AI analysis failure (%s, HTTP status %s); "
+                        "Temporary AI analysis failure on %s (%s, HTTP status %s); "
                         "retrying attempt %s/%s in %.1fs",
+                        current_model,
                         type(error).__name__,
                         status,
                         attempt + 1,

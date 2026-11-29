@@ -54,13 +54,21 @@ async def test_exhausted_overload_is_bounded_and_has_safe_error(monkeypatch, ret
         await ai.get_most_relevant_parts_by_transcript("transcript")
 
     assert agent.run.await_count == ai.TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS
-    assert [call.args[0] for call in retry_sleep.await_args_list] == [5, 10, 20, 40]
+    assert [call.args[0] for call in retry_sleep.await_args_list] == [5, 10]
     assert "sensitive transcript" not in str(caught.value)
     assert "sensitive transcript" not in caplog.text
     assert "sensitive transcript" not in "".join(traceback.format_exception(caught.value))
 
 
-async def test_daily_quota_failure_aborts_immediately_without_retrying(retry_sleep):
+@pytest.fixture(autouse=True)
+def clear_daily_exhausted():
+    ai._exhausted_daily_models.clear()
+    yield
+    ai._exhausted_daily_models.clear()
+
+
+async def test_daily_quota_failure_aborts_immediately_without_retrying(monkeypatch, retry_sleep):
+    monkeypatch.setattr(ai, "get_model_fallback_chain", lambda *_: ["google:gemini-3-flash-preview"])
     error = ModelHTTPError(429, "gemini-3-flash-preview", {
         "error": {
             "code": 429,
@@ -69,11 +77,28 @@ async def test_daily_quota_failure_aborts_immediately_without_retrying(retry_sle
         }
     })
     agent = SimpleNamespace(run=AsyncMock(side_effect=error))
-    with pytest.raises(RuntimeError, match="daily quota has been exceeded"):
+    with pytest.raises(RuntimeError, match="Free Tier quota"):
         await ai._run_transcript_analysis(agent, "prompt")
 
     assert agent.run.await_count == 1
     retry_sleep.assert_not_awaited()
+
+
+async def test_rate_limit_fails_over_to_fallback_models(retry_sleep):
+    primary_err = ModelHTTPError(429, "gemini-3.5-flash", {"message": "Rate limit exceeded"})
+    agent = SimpleNamespace(run=AsyncMock(side_effect=[primary_err, "fallback_result"]))
+    result = await ai._run_transcript_analysis(agent, "prompt")
+    assert result == "fallback_result"
+    assert agent.run.await_count == 2
+    retry_sleep.assert_not_awaited()
+
+
+def test_fallback_chain_order():
+    chain = ai.get_model_fallback_chain("google:gemini-3.5-flash")
+    assert chain[0] == "google:gemini-3.5-flash"
+    assert "google:gemini-3.6-flash" in chain
+    assert "google:gemini-3.5-flash-lite" in chain
+    assert "google:gemini-3.1-flash-lite" in chain
 
 
 def test_gemini_model_aliases():
