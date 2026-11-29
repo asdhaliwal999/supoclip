@@ -27,4 +27,12 @@ describe("LayoutTemplateThumbnail", () => {
     expect(wrapper.className).toContain("ring-1.5");
     expect(wrapper.className).toContain("ring-emerald-500");
   });
+
+  it("assigns size-full class and inline 100% width/height to SVG to avoid button size-4 override", () => {
+    const { container } = render(<LayoutTemplateThumbnail templateId="split" />);
+    const svg = container.querySelector("svg");
+    expect(svg?.classList.contains("size-full")).toBe(true);
+    expect(svg?.style.width).toBe("100%");
+    expect(svg?.style.height).toBe("100%");
+  });
 });

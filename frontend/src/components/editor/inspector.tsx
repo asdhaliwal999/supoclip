@@ -853,7 +853,7 @@ export function Inspector({
                         size="sm"
                         variant={active ? "default" : "outline"}
                         className={cn(
-                          "h-auto flex items-center gap-2 p-1.5 text-left text-xs transition-all",
+                          "h-auto flex items-center gap-2 p-1.5 text-left text-xs transition-all [&_svg]:size-auto",
                           active ? "ring-1 ring-primary shadow-xs" : "hover:border-foreground/30",
                         )}
                         onClick={() => {

@@ -43,7 +43,7 @@ export function LayoutTemplateThumbnail({
   return (
     <div
       className={cn(
-        "relative shrink-0 rounded-[4px] bg-zinc-950 p-[1.5px] transition-all overflow-hidden select-none",
+        "relative shrink-0 rounded-[4px] bg-zinc-950 p-[1.5px] transition-all overflow-hidden select-none [&_svg]:!size-full [&_svg]:!w-full [&_svg]:!h-full",
         active
           ? "ring-1.5 ring-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.35)]"
           : "border border-zinc-700/60 dark:border-zinc-700/50 shadow-2xs hover:border-zinc-500",
@@ -55,7 +55,8 @@ export function LayoutTemplateThumbnail({
         viewBox="0 0 36 64"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="w-full h-full rounded-[2.5px] overflow-hidden"
+        className="size-full !w-full !h-full block rounded-[2.5px] overflow-hidden"
+        style={{ width: "100%", height: "100%" }}
       >
         {/* Phone screen background */}
         <rect width="36" height="64" rx="2.5" fill="#121215" />
