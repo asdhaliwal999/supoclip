@@ -545,15 +545,22 @@ export function LayoutStudioDialog({
                 onPause={() => setPlaying(false)}
               />
 
-              {/* Bounding Boxes Overlaid on Source Video (smallest box on top) */}
+              {/* Bounding Boxes Overlaid on Source Video (smallest box strictly on top) */}
               {[...boxes]
-                .sort((a, b) => (b.w * b.h) - (a.w * a.h))
+                .sort((a, b) => {
+                  const areaDiff = (b.w * b.h) - (a.w * a.h);
+                  if (Math.abs(areaDiff) > 0.001) return areaDiff;
+                  // If same size, prioritize the selected one
+                  if (a.id === selectedBoxId) return 1;
+                  if (b.id === selectedBoxId) return -1;
+                  return 0;
+                })
                 .map((box, idx) => {
                   const isSelected = box.id === selectedBoxId;
                   const color = box.color || BOX_COLORS[idx % BOX_COLORS.length];
-                  const area = Math.min(1, Math.max(0.001, box.w * box.h));
-                  // Smaller boxes get higher base z-index so they can be clicked and dragged over larger background boxes
-                  const zIndex = (isSelected ? 60 : 10) + Math.round((1 - area) * 40);
+                  // Strict stacking: largest box at bottom (idx=0 -> z=10), smallest box at top (highest idx -> z=40)
+                  // Smaller boxes MUST always be on top of larger boxes so they never get trapped or blocked by a large background box
+                  const zIndex = (idx + 1) * 10;
                   return (
                     <div
                       key={box.id}
@@ -567,15 +574,18 @@ export function LayoutStudioDialog({
                         zIndex,
                       }}
                       className={cn(
-                        "absolute border-2 cursor-move transition-shadow flex flex-col justify-between select-none",
+                        "absolute border-2 cursor-move transition-shadow flex flex-col justify-between select-none bg-white/[0.001]",
                         isSelected
                           ? "shadow-[0_0_15px_rgba(16,185,129,0.35)] ring-1 ring-white/50"
                           : "opacity-80 hover:opacity-100"
                       )}
                     >
-                    {/* Badge on Top Left */}
-                    <div className="absolute -top-3 left-1 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md pointer-events-none"
-                         style={{ backgroundColor: color }}>
+                    {/* Badge on Top Left - clickable directly to select & drag */}
+                    <div
+                      onPointerDown={(e) => startDrag(e, box.id, null)}
+                      className="absolute -top-3 left-1 z-30 flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white shadow-md cursor-move select-none"
+                      style={{ backgroundColor: color }}
+                    >
                       <span className="size-1.5 rounded-full bg-white animate-pulse" />
                       <span>{box.name}</span>
                     </div>
