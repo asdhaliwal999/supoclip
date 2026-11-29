@@ -332,6 +332,27 @@ export function Inspector({
                   return captionId ? { ...current, captionTransforms: { ...current.captionTransforms, [captionId]: transform } } : { ...current, textTransforms: { ...current.textTransforms, captions: transform } };
                 }, `caption-position:${captionId ?? "all"}`)}
               />
+              <div className="flex items-center justify-between -mt-2 pb-1 text-[11px]">
+                <button
+                  type="button"
+                  className="text-stone-400 hover:text-white underline underline-offset-2 transition-colors text-[11px]"
+                  onClick={() => {
+                    const currentY = Math.max(0.05, Math.min(0.95, Number((doc.captions.y + placement.y + rowShift).toFixed(4))));
+                    update((current) => ({
+                      ...current,
+                      captions: { ...current.captions, y: currentY },
+                      textTransforms: {
+                        ...current.textTransforms,
+                        captions: { ...textTransform(current, "captions"), y: 0 },
+                      },
+                      captionTransforms: {},
+                    }), "caption-position:all");
+                    toast.success("Applied position to all captions in this clip");
+                  }}
+                >
+                  Apply position to all captions in clip
+                </button>
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <ColorField
                   label={t("captions.text")}
