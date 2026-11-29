@@ -293,7 +293,7 @@ async def test_select_highlight_segments_comment_refinement(monkeypatch, tmp_pat
 
     config = SimpleNamespace(max_clips=10, clip_duration=30, fast_mode_max_clips=4)
 
-    relevant_parts, segments, clip_limit, final_plan = await VideoService._select_highlight_segments(
+    relevant_parts, segments, clip_limit, final_plan, detection_summary = await VideoService._select_highlight_segments(
         video_path=video_path,
         transcript="[01:00 - 02:00] Some transcript text here.",
         cached_analysis_json=None,
@@ -316,6 +316,10 @@ async def test_select_highlight_segments_comment_refinement(monkeypatch, tmp_pat
     assert segments[0]["start_time"] == "01:20"
     assert segments[0]["end_time"] == "01:55"
     assert segments[0]["hook_title"] == "Amazing Scene Caught Live"
+    assert detection_summary["methods"]["comment"]["clips_count"] == 1
+    assert detection_summary["methods"]["comment"]["status"] == "success"
+    assert detection_summary["methods"]["transcript"]["status"] == "disabled"
+    assert detection_summary["methods"]["chat"]["status"] == "disabled"
 
 
 def test_comment_timestamps_multi_hour():

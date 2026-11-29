@@ -1959,7 +1959,7 @@ class VideoService:
         analyze_chat: bool = False,
         source_duration: Optional[float] = None,
         prefetched_comments: Optional[list] = None,
-    ) -> tuple[Any, List[Dict[str, Any]], int, bool]:
+    ) -> tuple[Any, List[Dict[str, Any]], int, bool, Dict[str, Any]]:
         """Pick standalone highlights: (analysis, ranked segments with reserve, clip limit, final plan).
 
         ``instructions`` steers the analysis prompt; without them the
@@ -1993,7 +1993,12 @@ class VideoService:
         if analyze_transcript and cached_analysis_json:
             try:
                 cached_analysis = json.loads(cached_analysis_json)
-                segments = cached_analysis.get("most_relevant_segments", [])
+                raw_segments = cached_analysis.get("most_relevant_segments", [])
+                # Only retain true speech transcript segments from analysis cache, excluding comments/chat
+                segments = [
+                    s for s in raw_segments
+                    if not (isinstance(s, dict) and (s.get("detection_source") in ("comment", "chat") or (s.get("workflow_meta") or {}).get("detection_source") in ("comment", "chat")))
+                ]
                 has_checkpoint = any(checkpoint.get(key) for key in ("analysis", "candidates", "segments"))
                 if not segments and not (checkpoint.get("candidates") or checkpoint.get("segments")):
                     logger.info(
@@ -2308,6 +2313,14 @@ class VideoService:
             elif isinstance(s.get("workflow_meta"), dict) and "detection_source" not in s["workflow_meta"]:
                 s["workflow_meta"]["detection_source"] = "transcript"
 
+        raw_transcript_segments_count = len(segments_json)
+        comment_segments = []
+        chat_segments = []
+        selected_comments = []
+        selected_chat = []
+        selected_transcript = []
+        overlapped_transcript_count = 0
+
         if crowd_segments:
             comment_segments = [s for s in crowd_segments if s.get("detection_source") == "comment"]
             chat_segments = [s for s in crowd_segments if s.get("detection_source") == "chat"]
@@ -2335,6 +2348,8 @@ class VideoService:
                 if not overlap:
                     deduped_transcript.append(s)
 
+            overlapped_transcript_count = len(segments_json) - len(deduped_transcript)
+
             # Budget clips: all discovered comments are included (no limit), while live chat
             # and transcript highlights retain their standard quotas (up to 10 each).
             per_source_target = max_clips if max_clips is not None else runtime_config.max_clips
@@ -2345,11 +2360,69 @@ class VideoService:
             segments_json = selected_comments + selected_chat + selected_transcript
             clip_limit = len(segments_json)
         else:
+            selected_comments = []
+            selected_chat = []
+            selected_transcript = segments_json
             clip_limit = max_final_clips_for_duration(file_duration, runtime_config.max_clips)
             if processing_mode == "fast":
                 clip_limit = min(clip_limit, runtime_config.fast_mode_max_clips)
             if max_clips is not None:
                 clip_limit = min(max_clips, max(clip_limit, runtime_config.max_clips))
+
+        detection_summary = {
+            "methods": {
+                "comment": {
+                    "name": "Viewer Comments",
+                    "enabled": bool(analyze_comments),
+                    "found_count": len(comment_segments),
+                    "clips_count": len(selected_comments),
+                    "status": "success" if selected_comments else ("disabled" if not analyze_comments else "no_data"),
+                    "reason": (
+                        f"{len(selected_comments)} clips generated from viewer timestamp comments"
+                        if selected_comments else (
+                            "Viewer comment analysis was disabled" if not analyze_comments else
+                            "No viewer timestamp comments found on this video"
+                        )
+                    ),
+                },
+                "transcript": {
+                    "name": "AI Transcript",
+                    "enabled": bool(analyze_transcript),
+                    "found_count": raw_transcript_segments_count,
+                    "deduped_count": overlapped_transcript_count,
+                    "clips_count": len(selected_transcript),
+                    "status": "success" if selected_transcript else (
+                        "disabled" if not analyze_transcript else (
+                            "merged" if raw_transcript_segments_count > 0 and len(selected_transcript) == 0 else "no_data"
+                        )
+                    ),
+                    "reason": (
+                        f"{len(selected_transcript)} clips generated from AI speech analysis"
+                        if selected_transcript else (
+                            "AI transcript analysis was disabled" if not analyze_transcript else (
+                                f"{raw_transcript_segments_count} viral moments detected by AI, but all overlapped with viewer comments (>50% overlap) and were merged into the comment clips to avoid duplicate videos. (Uncheck 'Viewer Comments' when creating a task to generate transcript-only clips)."
+                                if raw_transcript_segments_count > 0 and len(selected_transcript) == 0 else
+                                "No spoken moments met the virality threshold for standalone highlights"
+                            )
+                        )
+                    ),
+                },
+                "chat": {
+                    "name": "Live Chat Reactions",
+                    "enabled": bool(analyze_chat),
+                    "found_count": len(chat_segments),
+                    "clips_count": len(selected_chat),
+                    "status": "success" if selected_chat else ("disabled" if not analyze_chat else "no_data"),
+                    "reason": (
+                        f"{len(selected_chat)} clips generated from live chat reactions"
+                        if selected_chat else (
+                            "Live chat analysis was disabled" if not analyze_chat else
+                            "No live chat replay was found for this video (only available for recorded livestreams with chat replay enabled)"
+                        )
+                    ),
+                },
+            }
+        }
 
         # Retain a bounded reserve until picture checks finish, so a rejected
         # slate can be replaced by the next already-ranked candidate.
@@ -2395,7 +2468,7 @@ class VideoService:
 
             relevant_parts = _CrowdAnalysis()
 
-        return relevant_parts, segments_json, clip_limit, final_plan
+        return relevant_parts, segments_json, clip_limit, final_plan, detection_summary
 
     @staticmethod
     async def process_video_complete(
@@ -2800,7 +2873,7 @@ class VideoService:
                 instructions = workflow_spec.options.instructions if workflow_spec is not None else ""
                 requested_clips = workflow_spec.setting("max_clips") if workflow_spec is not None else None
                 user_gemini_key = workflow_spec.options.gemini_api_key if workflow_spec is not None else None
-                relevant_parts, segments_json, clip_limit, final_plan = await VideoService._select_highlight_segments(
+                relevant_parts, segments_json, clip_limit, final_plan, detection_summary = await VideoService._select_highlight_segments(
                     video_path=video_path,
                     transcript=transcript,
                     cached_analysis_json=cached_analysis_json,
@@ -3039,9 +3112,17 @@ class VideoService:
                         "key_topics": relevant_parts.key_topics
                         if relevant_parts
                         else [],
-                        "most_relevant_segments": segments_json,
+                        "most_relevant_segments": [
+                            s for s in segments_json
+                            if s.get("detection_source") == "transcript"
+                        ] if any(s.get("detection_source") == "transcript" for s in segments_json) else (
+                            [s for s in (relevant_parts.most_relevant_segments if relevant_parts else [])
+                             if not isinstance(s, dict) or s.get("detection_source") not in ("comment", "chat")]
+                        ),
                     }
                 ),
+                "workflow_plan": {"detection_summary": detection_summary},
+                "detection_summary": detection_summary,
             }
 
         except (Exception, asyncio.CancelledError) as e:

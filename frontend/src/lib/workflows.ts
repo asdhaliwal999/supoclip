@@ -236,6 +236,7 @@ export type WorkflowPlan = {
   skips?: [number, number][];
   /** Present only when the task failed with a workflow error. */
   error?: WorkflowPlanError;
+  detection_summary?: DetectionSummary;
   stats?: {
     llm_calls?: number;
     repairs?: number;
@@ -350,12 +351,100 @@ export function getCommentLikes(clip: WorkflowClipFields & { reasoning?: string 
   return 0;
 }
 
+export type DetectionMethodStatus = "success" | "merged" | "no_data" | "disabled";
+
+export type DetectionMethodSummary = {
+  name: string;
+  enabled: boolean;
+  clips_count: number;
+  found_count?: number;
+  deduped_count?: number;
+  status: DetectionMethodStatus;
+  reason: string;
+};
+
+export type DetectionSummary = {
+  methods: {
+    comment?: DetectionMethodSummary;
+    transcript?: DetectionMethodSummary;
+    chat?: DetectionMethodSummary;
+    [key: string]: DetectionMethodSummary | undefined;
+  };
+};
+
 /** Workflow fields on a task from `GET /tasks/{id}`. */
 export type WorkflowTaskFields = {
   workflow?: Workflow;
   workflow_options?: WorkflowOptions;
   workflow_plan?: WorkflowPlan | null;
+  detection_summary?: DetectionSummary | null;
 };
+
+/** Get the detection summary detailing why each clipping method did or did not produce clips. */
+export function getDetectionSummary(
+  task?: WorkflowTaskFields & { source_type?: string },
+  clips?: (WorkflowClipFields & { hook_type?: string | null; reasoning?: string | null })[]
+): DetectionSummary | null {
+  if (task?.detection_summary) {
+    return task.detection_summary;
+  }
+  if (task?.workflow_plan?.detection_summary) {
+    return task.workflow_plan.detection_summary;
+  }
+  if (task?.workflow && task.workflow !== "highlights") {
+    return null;
+  }
+  const allClips = clips ?? [];
+  const commentClips = allClips.filter((c) => getClipSource(c) === "comment");
+  const chatClips = allClips.filter((c) => getClipSource(c) === "chat");
+  const transcriptClips = allClips.filter((c) => getClipSource(c) === "transcript");
+
+  const opts = task?.workflow_options ?? {};
+  const analyzeComments = opts.analyze_comments ?? true;
+  const analyzeChat = opts.analyze_chat ?? true;
+  const analyzeTranscript = opts.analyze_transcript ?? true;
+  const isYoutube = (task?.source_type ?? "youtube") === "youtube";
+
+  return {
+    methods: {
+      comment: {
+        name: "Viewer Comments",
+        enabled: analyzeComments,
+        clips_count: commentClips.length,
+        status: commentClips.length > 0 ? "success" : (!analyzeComments ? "disabled" : "no_data"),
+        reason: commentClips.length > 0
+          ? `${commentClips.length} clips generated from viewer timestamp comments`
+          : (!analyzeComments ? "Viewer comment analysis was disabled" : "No viewer timestamp comments found on this video"),
+      },
+      transcript: {
+        name: "AI Transcript",
+        enabled: analyzeTranscript,
+        clips_count: transcriptClips.length,
+        status: transcriptClips.length > 0 ? "success" : (!analyzeTranscript ? "disabled" : (commentClips.length > 0 ? "merged" : "no_data")),
+        reason: transcriptClips.length > 0
+          ? `${transcriptClips.length} clips generated from AI speech analysis`
+          : (!analyzeTranscript
+              ? "AI transcript analysis was disabled"
+              : (commentClips.length > 0
+                  ? "Viral moments detected by AI overlapped with viewer comment timestamps (>50% overlap) and were merged into the comment clips above to avoid duplicate videos. (Disable 'Viewer Comments' when creating a task to generate transcript-only clips)."
+                  : "No spoken moments met the virality threshold for standalone highlights")),
+      },
+      chat: {
+        name: "Live Chat Reactions",
+        enabled: analyzeChat,
+        clips_count: chatClips.length,
+        status: chatClips.length > 0 ? "success" : (!analyzeChat ? "disabled" : "no_data"),
+        reason: chatClips.length > 0
+          ? `${chatClips.length} clips generated from live chat reactions`
+          : (!analyzeChat
+              ? "Live chat analysis was disabled"
+              : (!isYoutube
+                  ? "Live chat replay is only available for YouTube videos"
+                  : "No live chat replay was found for this video (only available for recorded livestreams with chat replay enabled)")),
+      },
+    },
+  };
+}
 
 /** Workflow fields on a row of `GET /tasks/`. */
 export type WorkflowSummaryFields = {

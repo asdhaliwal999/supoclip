@@ -88,7 +88,8 @@ import { intlLocale } from "@/i18n/config";
 import { timeAgoLabel } from "@/lib/generations";
 import { VIDEO_SOURCE_LABELS, VideoSourceIcon, videoSourceKind, type VideoSourceKind } from "@/components/video-source-icon";
 import { cn } from "@/lib/utils";
-import { getClipSource, getCommentLikes } from "@/lib/workflows";
+import { getClipSource, getCommentLikes, getDetectionSummary } from "@/lib/workflows";
+import { DetectionSourcesCard } from "@/components/app/detection-sources-card";
 import { formatClock } from "@/lib/source-range";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { ClipPostList, ClipPublishButton, useSocialPostToasts } from "@/components/clip-publisher";
@@ -1298,8 +1299,11 @@ export default function TaskPage() {
               const hasMoreThan10Transcript = transcriptClips.length > 10;
               const visibleTranscriptClips = hasMoreThan10Transcript && !isTranscriptExpanded ? transcriptClips.slice(0, 9) : transcriptClips;
 
+              const detectionSummary = getDetectionSummary(task, sortedClips);
+
               return (
                 <div data-tour="task-clips" className="space-y-10">
+                  {detectionSummary && <DetectionSourcesCard summary={detectionSummary} />}
                   {commentClips.length > 0 && (
                     <section className="space-y-4">
                       <div className="flex items-center justify-between border-b border-border/70 pb-2.5">
@@ -1405,6 +1409,30 @@ export default function TaskPage() {
                           <span className="text-[11px] text-muted-foreground tabular-nums">Showing all {commentClips.length} clips</span>
                         </div>
                       )}
+                    </section>
+                  )}
+
+                  {transcriptClips.length === 0 && detectionSummary?.methods?.transcript?.status === "merged" && (
+                    <section className="rounded-xl border border-dashed border-violet-500/30 bg-violet-500/5 p-4 transition-all">
+                      <div className="flex items-start gap-3">
+                        <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-600 dark:text-violet-400 mt-0.5">
+                          <Sparkles className="size-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-foreground">AI Transcript Highlights</span>
+                            <span className="rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
+                              Merged into comments (0 duplicate clips)
+                            </span>
+                          </div>
+                          <p className="text-xs text-muted-foreground leading-relaxed">
+                            AI analyzed the spoken audio transcript and detected viral highlight moments. Because each candidate moment strongly overlapped with the viewer comment bookmarks above (&gt;50% overlap), they were consolidated into the comment clips to prevent rendering duplicate videos.
+                          </p>
+                          <p className="text-[11px] text-violet-600 dark:text-violet-400 font-medium pt-0.5">
+                            Want clips chosen strictly by AI speech analysis? Uncheck &ldquo;Viewer Comments&rdquo; when submitting a video.
+                          </p>
+                        </div>
+                      </div>
                     </section>
                   )}
 

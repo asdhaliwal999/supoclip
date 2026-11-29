@@ -1454,7 +1454,91 @@ class TaskService(ClipEditingMixin):
         settings.pop("source_range", None)
         task.update(settings)
 
+        detection_summary = None
+        if isinstance(task.get("workflow_plan"), dict) and "detection_summary" in task["workflow_plan"]:
+            detection_summary = task["workflow_plan"]["detection_summary"]
+        elif task.get("workflow") == "highlights":
+            detection_summary = self._derive_detection_summary(task, clips)
+        if detection_summary is not None:
+            task["detection_summary"] = detection_summary
+
         return task
+
+    @staticmethod
+    def _derive_detection_summary(task: Dict[str, Any], clips: list) -> Dict[str, Any]:
+        workflow_options = task.get("workflow_options") or {}
+        analyze_comments = workflow_options.get("analyze_comments", True)
+        analyze_chat = workflow_options.get("analyze_chat", True)
+        analyze_transcript = workflow_options.get("analyze_transcript", True)
+
+        comment_clips = [
+            c for c in clips
+            if (c.get("workflow_meta") or {}).get("detection_source") == "comment"
+            or c.get("hook_type") == "Viewer Favorite"
+            or "viewer comment" in str(c.get("reasoning", "")).lower()
+        ]
+        chat_clips = [
+            c for c in clips
+            if (c.get("workflow_meta") or {}).get("detection_source") == "chat"
+            or str(c.get("hook_type", "")).lower().startswith("chat")
+            or "live chat" in str(c.get("reasoning", "")).lower()
+        ]
+        transcript_clips = [c for c in clips if c not in comment_clips and c not in chat_clips]
+
+        source_type = task.get("source_type") or "youtube"
+
+        return {
+            "methods": {
+                "comment": {
+                    "name": "Viewer Comments",
+                    "enabled": bool(analyze_comments),
+                    "clips_count": len(comment_clips),
+                    "status": "success" if comment_clips else ("disabled" if not analyze_comments else "no_data"),
+                    "reason": (
+                        f"{len(comment_clips)} clips generated from viewer timestamp comments"
+                        if comment_clips else (
+                            "Viewer comment analysis was disabled" if not analyze_comments else
+                            "No viewer timestamp comments found on this video"
+                        )
+                    ),
+                },
+                "transcript": {
+                    "name": "AI Transcript",
+                    "enabled": bool(analyze_transcript),
+                    "clips_count": len(transcript_clips),
+                    "status": "success" if transcript_clips else (
+                        "disabled" if not analyze_transcript else (
+                            "merged" if comment_clips else "no_data"
+                        )
+                    ),
+                    "reason": (
+                        f"{len(transcript_clips)} clips generated from AI speech analysis"
+                        if transcript_clips else (
+                            "AI transcript analysis was disabled" if not analyze_transcript else (
+                                "Viral moments detected by AI overlapped with viewer comment timestamps (>50% overlap) and were merged into the comment clips above to avoid duplicate videos. (Disable 'Viewer Comments' when creating a task to generate transcript-only clips)."
+                                if comment_clips else
+                                "No spoken moments met the virality threshold for standalone highlights"
+                            )
+                        )
+                    ),
+                },
+                "chat": {
+                    "name": "Live Chat Reactions",
+                    "enabled": bool(analyze_chat),
+                    "clips_count": len(chat_clips),
+                    "status": "success" if chat_clips else ("disabled" if not analyze_chat else "no_data"),
+                    "reason": (
+                        f"{len(chat_clips)} clips generated from live chat reactions"
+                        if chat_clips else (
+                            "Live chat analysis was disabled" if not analyze_chat else (
+                                "Live chat replay is only available for YouTube videos" if source_type != "youtube" else
+                                "No live chat replay was found for this video (only available for recorded livestreams with chat replay enabled)"
+                            )
+                        )
+                    ),
+                },
+            }
+        }
 
     async def get_user_tasks(
         self, user_id: str, limit: int = 50, *, team_id: Optional[str] = None

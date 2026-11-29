@@ -17,6 +17,7 @@ import {
   getClipSource,
   getOriginalComment,
   getCommentLikes,
+  getDetectionSummary,
 } from "./workflows";
 
 describe("workflows contract", () => {
@@ -101,5 +102,37 @@ describe("workflows contract", () => {
     expect(getClipSource(fallbackClip)).toBe("comment");
     expect(getOriginalComment(fallbackClip)).toBe("clutch moment");
     expect(getCommentLikes(fallbackClip)).toBe(88);
+  });
+
+  it("derives detection summary explaining why methods clipped or merged", () => {
+    // Case 1: All clips from comments, transcript merged, chat not available
+    const commentClips = [
+      { workflow_meta: { detection_source: "comment" } },
+      { workflow_meta: { detection_source: "comment" } },
+    ];
+    const task = {
+      workflow: "highlights" as const,
+      source_type: "youtube",
+      workflow_options: { analyze_comments: true, analyze_transcript: true, analyze_chat: true },
+    };
+    const summary = getDetectionSummary(task, commentClips);
+    expect(summary?.methods.comment?.status).toBe("success");
+    expect(summary?.methods.comment?.clips_count).toBe(2);
+    expect(summary?.methods.transcript?.status).toBe("merged");
+    expect(summary?.methods.transcript?.clips_count).toBe(0);
+    expect(summary?.methods.transcript?.reason).toContain("merged into the comment clips");
+    expect(summary?.methods.chat?.status).toBe("no_data");
+    expect(summary?.methods.chat?.clips_count).toBe(0);
+
+    // Case 2: Uses explicit detection_summary if provided by backend
+    const explicitTask = {
+      workflow: "highlights" as const,
+      detection_summary: {
+        methods: {
+          comment: { name: "Viewer Comments", enabled: true, clips_count: 5, status: "success" as const, reason: "5 clips" },
+        },
+      },
+    };
+    expect(getDetectionSummary(explicitTask, [])).toEqual(explicitTask.detection_summary);
   });
 });
