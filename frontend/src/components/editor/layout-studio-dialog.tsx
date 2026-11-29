@@ -99,6 +99,19 @@ export function LayoutStudioDialog({
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
 
+  const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+  const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
+
+  const videoRefCallback = useCallback((node: HTMLVideoElement | null) => {
+    videoRef.current = node;
+    setVideoEl(node);
+  }, []);
+
+  const previewCanvasRefCallback = useCallback((node: HTMLCanvasElement | null) => {
+    previewCanvasRef.current = node;
+    setPreviewCanvas(node);
+  }, []);
+
   const [videoSize, setVideoSize] = useState<{ width: number; height: number }>({
     width: sourceWidth,
     height: sourceHeight,
@@ -193,107 +206,125 @@ export function LayoutStudioDialog({
 
   // Live 9:16 Canvas Composite Preview with persistent 60fps loop and zero zombie race conditions
   useEffect(() => {
-    if (!open) return;
+    if (!open || !previewCanvas || !videoEl) return;
     let animId: number;
     let active = true;
 
-    const canvas = previewCanvasRef.current;
-    const video = videoRef.current;
-    if (!canvas || !video) return;
-
+    const canvas = previewCanvas;
+    const video = videoEl;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     const render = () => {
       if (!active) return;
 
-      const cw = canvas.width;
-      const ch = canvas.height;
-      ctx.fillStyle = "#09090b";
-      ctx.fillRect(0, 0, cw, ch);
+      try {
+        const cw = canvas.width;
+        const ch = canvas.height;
+        ctx.fillStyle = "#09090b";
+        ctx.fillRect(0, 0, cw, ch);
 
-      const sw = video.videoWidth || videoSize.width || sourceWidth || 1920;
-      const sh = video.videoHeight || videoSize.height || sourceHeight || 1080;
+        const sw = video.videoWidth || videoSize.width || sourceWidth || 1920;
+        const sh = video.videoHeight || videoSize.height || sourceHeight || 1080;
 
-      const currentBoxes = boxesRef.current;
-      const currentSelected = selectedBoxIdRef.current;
+        const currentBoxes = boxesRef.current;
+        const currentSelected = selectedBoxIdRef.current;
 
-      // Layering: background / larger output area frames rendered first, smaller overlays / PiP on top
-      const sorted = [...currentBoxes].sort(
-        (a, b) => (b.outW * b.outH) - (a.outW * a.outH)
-      );
+        // Layering: background / larger output area frames rendered first, smaller overlays / PiP on top
+        const sorted = [...currentBoxes].sort(
+          (a, b) => (b.outW * b.outH) - (a.outW * a.outH)
+        );
 
-      for (const box of sorted) {
-        const dx = Math.round(box.outX * cw);
-        const dy = Math.round(box.outY * ch);
-        const dw = Math.max(1, Math.round(box.outW * cw));
-        const dh = Math.max(1, Math.round(box.outH * ch));
+        const hasVideo =
+          video.readyState >= 2 ||
+          (video.readyState >= 1 && (video.videoWidth > 0 || videoSize.width > 0));
 
-        const rBoxX = Math.max(0, Math.min(1, box.x));
-        const rBoxY = Math.max(0, Math.min(1, box.y));
-        const rBoxW = Math.max(0.01, Math.min(1 - rBoxX, box.w));
-        const rBoxH = Math.max(0.01, Math.min(1 - rBoxY, box.h));
+        for (const box of sorted) {
+          const dx = Math.round(box.outX * cw);
+          const dy = Math.round(box.outY * ch);
+          const dw = Math.max(1, Math.round(box.outW * cw));
+          const dh = Math.max(1, Math.round(box.outH * ch));
 
-        const boxPixelW = rBoxW * sw;
-        const boxPixelH = rBoxH * sh;
+          const rBoxX = Math.max(0, Math.min(1, box.x));
+          const rBoxY = Math.max(0, Math.min(1, box.y));
+          const rBoxW = Math.max(0.01, Math.min(1 - rBoxX, box.w));
+          const rBoxH = Math.max(0.01, Math.min(1 - rBoxY, box.h));
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(dx, dy, dw, dh);
-        ctx.clip();
+          const boxPixelW = Math.max(1, rBoxW * sw);
+          const boxPixelH = Math.max(1, rBoxH * sh);
 
-        if (video.readyState >= 2) {
-          if (box.fit === "contain") {
-            const ratio = Math.min(dw / boxPixelW, dh / boxPixelH);
-            const rw = Math.round(boxPixelW * ratio);
-            const rh = Math.round(boxPixelH * ratio);
-            const rx = dx + Math.round((dw - rw) / 2);
-            const ry = dy + Math.round((dh - rh) / 2);
-            ctx.drawImage(
-              video,
-              rBoxX * sw,
-              rBoxY * sh,
-              boxPixelW,
-              boxPixelH,
-              rx,
-              ry,
-              rw,
-              rh
-            );
-          } else {
-            // NeonClipping centered source-crop:
-            // Centers the crop inside the user's framed box so what's inside the user's
-            // frame is accurately presented without top-left bias or negative offset shifts.
-            const ratio = Math.max(dw / boxPixelW, dh / boxPixelH);
-            const cw = Math.min(boxPixelW, dw / ratio);
-            const ch = Math.min(boxPixelH, dh / ratio);
-            const sx = Math.max(0, Math.min(sw - cw, rBoxX * sw + (boxPixelW - cw) / 2));
-            const sy = Math.max(0, Math.min(sh - ch, rBoxY * sh + (boxPixelH - ch) / 2));
-            ctx.drawImage(video, sx, sy, cw, ch, dx, dy, dw, dh);
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(dx, dy, dw, dh);
+          ctx.clip();
+
+          let drawn = false;
+          if (hasVideo) {
+            try {
+              if (box.fit === "contain") {
+                const ratio = Math.min(dw / boxPixelW, dh / boxPixelH);
+                const rw = Math.round(boxPixelW * ratio);
+                const rh = Math.round(boxPixelH * ratio);
+                const rx = dx + Math.round((dw - rw) / 2);
+                const ry = dy + Math.round((dh - rh) / 2);
+                ctx.drawImage(
+                  video,
+                  rBoxX * sw,
+                  rBoxY * sh,
+                  boxPixelW,
+                  boxPixelH,
+                  rx,
+                  ry,
+                  rw,
+                  rh
+                );
+                drawn = true;
+              } else {
+                // NeonClipping centered source-crop:
+                // Centers the crop inside the user's framed box so what's inside the user's
+                // frame is accurately presented without top-left bias or negative offset shifts.
+                const ratio = Math.max(dw / boxPixelW, dh / boxPixelH);
+                const cropW = Math.max(1, Math.min(boxPixelW, dw / ratio));
+                const cropH = Math.max(1, Math.min(boxPixelH, dh / ratio));
+                const cropX = Math.max(0, Math.min(sw - cropW, rBoxX * sw + (boxPixelW - cropW) / 2));
+                const cropY = Math.max(0, Math.min(sh - cropH, rBoxY * sh + (boxPixelH - cropH) / 2));
+                ctx.drawImage(video, cropX, cropY, cropW, cropH, dx, dy, dw, dh);
+                drawn = true;
+              }
+            } catch {
+              drawn = false;
+            }
           }
-        } else {
-          ctx.fillStyle = "#18181b";
-          ctx.fillRect(dx, dy, dw, dh);
-        }
 
-        // Overlay border indicator in preview if selected
-        if (box.id === currentSelected) {
-          ctx.strokeStyle = box.color || "#10B981";
-          ctx.lineWidth = 3;
-          ctx.strokeRect(dx + 1.5, dy + 1.5, dw - 3, dh - 3);
+          if (!drawn) {
+            ctx.fillStyle = "#18181b";
+            ctx.fillRect(dx, dy, dw, dh);
+          }
+
+          // Overlay border indicator in preview if selected
+          if (box.id === currentSelected) {
+            ctx.strokeStyle = box.color || "#10B981";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(dx + 1.5, dy + 1.5, dw - 3, dh - 3);
+          }
+          ctx.restore();
         }
-        ctx.restore();
+      } catch {
+        // Prevent render error from halting the animation loop
       }
 
-      animId = requestAnimationFrame(render);
+      if (active) {
+        animId = requestAnimationFrame(render);
+      }
     };
 
-    animId = requestAnimationFrame(render);
+    render();
+
     return () => {
       active = false;
       cancelAnimationFrame(animId);
     };
-  }, [open, videoSize.width, videoSize.height, sourceWidth, sourceHeight]);
+  }, [open, previewCanvas, videoEl, videoSize.width, videoSize.height, sourceWidth, sourceHeight]);
 
   // Video playhead tracking
   const togglePlay = () => {
@@ -492,7 +523,7 @@ export function LayoutStudioDialog({
               className="relative w-full aspect-video rounded-xl bg-black overflow-hidden border border-stone-800 select-none shadow-lg shadow-black/40"
             >
               <video
-                ref={videoRef}
+                ref={videoRefCallback}
                 src={`${endpoint}/media/clean.mp4`}
                 crossOrigin="anonymous"
                 playsInline
@@ -503,6 +534,11 @@ export function LayoutStudioDialog({
                   const v = e.currentTarget;
                   if (v.videoWidth && v.videoHeight) {
                     setVideoSize({ width: v.videoWidth, height: v.videoHeight });
+                  }
+                  if (v.currentTime === 0) {
+                    try {
+                      v.currentTime = 0.001;
+                    } catch {}
                   }
                 }}
                 onPlay={() => setPlaying(true)}
@@ -638,7 +674,7 @@ export function LayoutStudioDialog({
 
             <div className="relative w-full flex justify-center py-1">
               <canvas
-                ref={previewCanvasRef}
+                ref={previewCanvasRefCallback}
                 width={540}
                 height={960}
                 className="w-auto h-[340px] sm:h-[400px] aspect-[9/16] rounded-xl bg-black border border-stone-800 shadow-xl shadow-black/60 object-contain"
