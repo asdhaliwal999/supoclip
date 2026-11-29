@@ -96,7 +96,7 @@ def extract_comment_highlights(
     comments: List[Dict[str, Any]],
     duration_seconds: float = 0.0,
     clip_length: str = "auto",
-    max_clips: int = 10,
+    max_clips: Optional[int] = None,
     **kwargs: Any,
 ) -> List[Dict[str, Any]]:
     """Mine candidate highlight clips from video comments containing timestamps.
@@ -220,9 +220,11 @@ def extract_comment_highlights(
             "detection_source": "comment",
         })
 
-    # Sort descending by virality score
-    scored_clusters.sort(key=lambda x: x["virality_score"], reverse=True)
-    return scored_clusters[:max_clips]
+    # Sort descending by highest likes first (primary), then virality score (secondary)
+    scored_clusters.sort(key=lambda x: (x.get("likes", 0), x.get("virality_score", 0)), reverse=True)
+    if max_clips and max_clips > 0:
+        return scored_clusters[:max_clips]
+    return scored_clusters
 
 
 def extract_comment_candidate_windows(

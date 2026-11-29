@@ -2154,10 +2154,9 @@ class VideoService:
                             comments,
                             duration_seconds=video_duration_sec,
                             clip_length=clip_length,
-                            max_clips=max_clips or 10,
+                            max_clips=None,
                         )
-                        # Refine top bookmarks with AI, while using clean 3s lead-in bounds for remaining
-                        # moments to keep tasks well within the provider's 15 requests/minute burst limit.
+                        # Refine top 5 bookmarks with AI; create 35-second clips for all remaining comment bookmarks.
                         for idx, cm in enumerate(c_moments):
                             sample = cm.get("text", "")
                             start_time = str(cm.get("start_time", "00:00"))
@@ -2175,7 +2174,7 @@ class VideoService:
                                 start_time = format_timestamp(fixed_start_sec)
                                 end_time = format_timestamp(min(video_duration_sec, fixed_start_sec + 35.0))
 
-                            if transcript and cm.get("anchor_time_str") and idx < 4:
+                            if transcript and cm.get("anchor_time_str") and idx < 5:
                                 try:
                                     lead_in = 3.0
                                     fixed_start_sec = max(0.0, anchor_sec - lead_in)
@@ -2335,10 +2334,10 @@ class VideoService:
                 if not overlap:
                     deduped_transcript.append(s)
 
-            # Budget clips from each active detection source independently (e.g. up to 10 comments,
-            # up to 10 chat spikes, up to 10 transcript highlights = up to 30 clips total).
+            # Budget clips: all discovered comments are included (no limit), while live chat
+            # and transcript highlights retain their standard quotas (up to 10 each).
             per_source_target = max_clips if max_clips is not None else runtime_config.max_clips
-            selected_comments = comment_segments[:per_source_target]
+            selected_comments = comment_segments
             selected_chat = chat_segments[:per_source_target]
             selected_transcript = deduped_transcript[:per_source_target]
 
@@ -2354,7 +2353,7 @@ class VideoService:
         # Retain a bounded reserve until picture checks finish, so a rejected
         # slate can be replaced by the next already-ranked candidate.
         if not prepared_segments:
-            segments_json = segments_json[: min(60, max(1, clip_limit) * 2)]
+            segments_json = segments_json[: min(150, max(1, clip_limit) * 2)]
 
         if not segments_json:
             if not analyze_transcript and (analyze_comments or analyze_chat):

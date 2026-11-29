@@ -14,6 +14,9 @@ import {
   TOPIC_MAX_CHARS,
   topicIssue,
   WORKFLOWS,
+  getClipSource,
+  getOriginalComment,
+  getCommentLikes,
 } from "./workflows";
 
 describe("workflows contract", () => {
@@ -76,5 +79,27 @@ describe("workflows contract", () => {
     expect(topicIssue("\u{20000}".repeat(TOPIC_MAX_CHARS))).toBeNull();
     expect(topicIssue(` ${"word ".repeat(30)} `)).toBe("TOPIC_TOO_LONG");
     expect(topicIssue(` ${"word ".repeat(24)} `)).toBeNull();
+  });
+
+  it("extracts clip source, original comment and comment likes", () => {
+    const commentClip = {
+      workflow_meta: {
+        detection_source: "comment",
+        sample_comment: "bro this 14:20 clutch was insane",
+        comment_likes: 142,
+      },
+    };
+    expect(getClipSource(commentClip)).toBe("comment");
+    expect(getOriginalComment(commentClip)).toBe("bro this 14:20 clutch was insane");
+    expect(getCommentLikes(commentClip)).toBe(142);
+
+    const fallbackClip = {
+      reasoning: "Highlighted by viewer comments (88 likes, 2 mentions)",
+      hook_type: "Viewer Favorite",
+      hook_title: "clutch moment",
+    };
+    expect(getClipSource(fallbackClip)).toBe("comment");
+    expect(getOriginalComment(fallbackClip)).toBe("clutch moment");
+    expect(getCommentLikes(fallbackClip)).toBe(88);
   });
 });

@@ -336,6 +336,20 @@ export function getOriginalComment(clip: WorkflowClipFields & { hook_title?: str
   return null;
 }
 
+/** Returns the number of likes on the viewer comment that highlighted this clip, if available. */
+export function getCommentLikes(clip: WorkflowClipFields & { reasoning?: string | null }): number {
+  if (typeof clip.workflow_meta?.comment_likes === "number") {
+    return clip.workflow_meta.comment_likes;
+  }
+  if (clip.reasoning) {
+    const match = clip.reasoning.match(/\((\d+)\s+likes?/i);
+    if (match) {
+      return parseInt(match[1], 10);
+    }
+  }
+  return 0;
+}
+
 /** Workflow fields on a task from `GET /tasks/{id}`. */
 export type WorkflowTaskFields = {
   workflow?: Workflow;

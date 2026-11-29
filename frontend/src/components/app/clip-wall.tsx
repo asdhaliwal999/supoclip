@@ -20,7 +20,7 @@ import { formatClipDuration } from "@/lib/generations";
 import { DELAY_MESSAGE_KEYS, isDownloadRecovery } from "@/lib/download-recovery";
 import { estimateRemainingSeconds, isDownloadOverdue, seriesEtaRange, type EtaPhase } from "@/lib/processing-eta";
 import { cn } from "@/lib/utils";
-import { SINGLE_OUTPUT, getClipSource, getOriginalComment, type SourceRange, type Workflow, type WorkflowClipFields } from "@/lib/workflows";
+import { SINGLE_OUTPUT, getClipSource, getCommentLikes, getOriginalComment, type SourceRange, type Workflow, type WorkflowClipFields } from "@/lib/workflows";
 
 export interface WallClip extends WorkflowClipFields {
   id: string;
@@ -164,11 +164,18 @@ export function ClipTile({ clip, taskId, busy, best, editable, partTotal, onOpen
         )}
         <p className="mt-0.5 text-xs tabular-nums text-muted-foreground">{clip.start_time} – {clip.end_time}</p>
         {originalComment && (
-          <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-xs">
-            <MessageSquare className="mt-0.5 size-3 shrink-0 text-sky-500" />
-            <p className="line-clamp-2 text-[11px] italic leading-tight text-foreground/80" title={originalComment}>
-              &ldquo;{originalComment}&rdquo;
-            </p>
+          <div className="mt-1.5 flex flex-col gap-0.5 rounded-lg border border-sky-500/20 bg-sky-500/5 px-2 py-1 text-xs">
+            <div className="flex items-start gap-1.5">
+              <MessageSquare className="mt-0.5 size-3 shrink-0 text-sky-500" />
+              <p className="line-clamp-2 text-[11px] italic leading-tight text-foreground/80" title={originalComment}>
+                &ldquo;{originalComment}&rdquo;
+              </p>
+            </div>
+            {getCommentLikes(clip) > 0 && (
+              <span className="flex items-center gap-1 pl-4 text-[10px] font-semibold text-sky-600 dark:text-sky-400">
+                👍 {getCommentLikes(clip).toLocaleString()}
+              </span>
+            )}
           </div>
         )}
         <div className="mt-2 flex items-center gap-1">
@@ -311,9 +318,9 @@ export function ClipFocus({ clip, taskId, index, total, busy, editable, onNaviga
                       <span className="flex items-center gap-1.5">
                         <MessageSquare className="size-4" /> Viewer Comment Highlight
                       </span>
-                      {clip.workflow_meta?.comment_likes ? (
-                        <span className="tabular-nums font-medium text-muted-foreground">
-                          {clip.workflow_meta.comment_likes} likes
+                      {getCommentLikes(clip) > 0 ? (
+                        <span className="flex items-center gap-1 font-medium tabular-nums text-muted-foreground">
+                          👍 {getCommentLikes(clip).toLocaleString()} likes
                         </span>
                       ) : null}
                     </div>

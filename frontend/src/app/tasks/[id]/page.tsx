@@ -86,7 +86,7 @@ import { intlLocale } from "@/i18n/config";
 import { timeAgoLabel } from "@/lib/generations";
 import { VIDEO_SOURCE_LABELS, VideoSourceIcon, videoSourceKind, type VideoSourceKind } from "@/components/video-source-icon";
 import { cn } from "@/lib/utils";
-import { getClipSource } from "@/lib/workflows";
+import { getClipSource, getCommentLikes } from "@/lib/workflows";
 import { formatClock } from "@/lib/source-range";
 import { FontSelectOption, type FontOption } from "@/components/font-select-option";
 import { ClipPostList, ClipPublishButton, useSocialPostToasts } from "@/components/clip-publisher";
@@ -361,6 +361,7 @@ export default function TaskPage() {
     setUpgradeReason({ kind: "preview", more: Math.max(1, (preview?.found ?? 2) - 1) });
   };
   const [sortBy, setSortBy] = useState<"score" | "timeline">("score");
+  const [commentSortBy, setCommentSortBy] = useState<"likes" | "timeline">("likes");
   // The first load picks the workflow's default order; after that the user's choice stays.
   const sortChosen = useRef(false);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
@@ -1268,7 +1269,16 @@ export default function TaskPage() {
               <PreviewBanner preview={preview} onUnlock={askToUnlock} unlocking={previewUnlock.unlocking} />
             )}
             {(() => {
-              const commentClips = sortedClips.filter((c) => getClipSource(c) === "comment");
+              const rawCommentClips = sortedClips.filter((c) => getClipSource(c) === "comment");
+              const commentClips = [...rawCommentClips].sort((a, b) => {
+                if (commentSortBy === "likes") {
+                  const likesA = getCommentLikes(a);
+                  const likesB = getCommentLikes(b);
+                  if (likesB !== likesA) return likesB - likesA;
+                  return (b.virality_score ?? 0) - (a.virality_score ?? 0) || a.clip_order - b.clip_order;
+                }
+                return a.clip_order - b.clip_order;
+              });
               const chatClips = sortedClips.filter((c) => getClipSource(c) === "chat");
               const transcriptClips = sortedClips.filter((c) => getClipSource(c) === "transcript");
               const hasMultipleSources = [commentClips.length > 0, chatClips.length > 0, transcriptClips.length > 0].filter(Boolean).length > 1;
@@ -1294,6 +1304,38 @@ export default function TaskPage() {
                             </p>
                           </div>
                         </div>
+                        {commentClips.length > 1 && (
+                          <div className="inline-flex rounded-lg border bg-background p-0.5" role="tablist" aria-label="Sort comments">
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={commentSortBy === "likes"}
+                              onClick={() => setCommentSortBy("likes")}
+                              className={cn(
+                                "h-6 rounded-md px-2.5 text-xs font-medium transition-colors",
+                                commentSortBy === "likes"
+                                  ? "bg-foreground text-background"
+                                  : "text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              Most liked
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={commentSortBy === "timeline"}
+                              onClick={() => setCommentSortBy("timeline")}
+                              className={cn(
+                                "h-6 rounded-md px-2.5 text-xs font-medium transition-colors",
+                                commentSortBy === "timeline"
+                                  ? "bg-foreground text-background"
+                                  : "text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              Timeline
+                            </button>
+                          </div>
+                        )}
                       </div>
                       <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                         {commentClips.map((clip) => {
