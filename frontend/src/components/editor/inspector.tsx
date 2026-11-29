@@ -335,7 +335,7 @@ export function Inspector({
               <div className="flex items-center justify-between -mt-2 pb-1 text-[11px]">
                 <button
                   type="button"
-                  className="text-stone-400 hover:text-white underline underline-offset-2 transition-colors text-[11px]"
+                  className="text-[11px] font-medium text-muted-foreground hover:text-foreground underline underline-offset-2 transition-colors"
                   onClick={() => {
                     const currentY = Math.max(0.05, Math.min(0.95, Number((doc.captions.y + placement.y + rowShift).toFixed(4))));
                     update((current) => ({
