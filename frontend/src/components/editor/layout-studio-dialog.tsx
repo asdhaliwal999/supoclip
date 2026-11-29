@@ -446,31 +446,31 @@ export function LayoutStudioDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={true}
-        className="max-w-6xl w-[96vw] max-h-[92vh] overflow-y-auto p-4 sm:p-6 bg-stone-950 text-stone-100 border-stone-800"
+        className="max-w-6xl w-[96vw] max-h-[92vh] overflow-y-auto p-4 sm:p-6"
       >
         <DialogHeader className="space-y-1">
           <div className="flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <SplitSquareVertical className="size-5 text-emerald-400" />
-              <DialogTitle className="text-lg font-bold text-white">
+              <SplitSquareVertical className="size-5 text-emerald-600 dark:text-emerald-400" />
+              <DialogTitle className="text-lg font-bold">
                 Multi-Box Layout Studio
               </DialogTitle>
             </div>
             <div className="flex items-center gap-2">
-              <Badge variant="outline" className="border-emerald-500/40 text-emerald-300 bg-emerald-500/10">
+              <Badge variant="outline" className="border-emerald-500/40 text-emerald-600 dark:text-emerald-300 bg-emerald-500/10">
                 16:9 Source → 9:16 Live Preview
               </Badge>
             </div>
           </div>
-          <DialogDescription className="text-xs text-stone-400">
+          <DialogDescription className="text-xs text-muted-foreground">
             Position &amp; resize up to 4 custom frames directly on the downloaded source video. Live composited vertical preview updates on the right.
           </DialogDescription>
         </DialogHeader>
 
         {/* Templates Bar */}
         <div className="space-y-1.5 py-1">
-          <div className="flex items-center justify-between text-xs text-stone-400">
-            <span className="font-semibold text-stone-300 uppercase tracking-wider text-[11px]">
+          <div className="flex items-center justify-between text-xs text-muted-foreground">
+            <span className="font-semibold text-foreground uppercase tracking-wider text-[11px]">
               Layout Templates
             </span>
             <span>{boxes.length}/4 Frames Used</span>
@@ -486,8 +486,8 @@ export function LayoutStudioDialog({
                   className={cn(
                     "flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-all",
                     active
-                      ? "border-emerald-500 bg-emerald-500/15 text-emerald-300 shadow-sm shadow-emerald-500/20"
-                      : "border-stone-800 bg-stone-900/80 text-stone-300 hover:border-stone-700 hover:bg-stone-800"
+                      ? "border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-semibold shadow-xs"
+                      : "border-border bg-card text-muted-foreground hover:border-foreground/20 hover:bg-accent hover:text-foreground"
                   )}
                   title={tmpl.description}
                 >
@@ -506,8 +506,8 @@ export function LayoutStudioDialog({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           {/* Left: 16:9 Source Video with Draggable/Resizable Boxes */}
           <div className="lg:col-span-8 flex flex-col gap-2">
-            <div className="flex items-center justify-between text-xs text-stone-400">
-              <span className="font-medium text-stone-300">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">
                 Source Video (Drag &amp; Resize Boxes)
               </span>
               <span className="tabular-nums">
@@ -520,7 +520,7 @@ export function LayoutStudioDialog({
               onPointerMove={onPointerMove}
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
-              className="relative w-full aspect-video rounded-xl bg-black overflow-hidden border border-stone-800 select-none shadow-lg shadow-black/40"
+              className="relative w-full aspect-video rounded-xl bg-black overflow-hidden border border-border select-none shadow-md"
             >
               <video
                 ref={videoRefCallback}
@@ -563,7 +563,7 @@ export function LayoutStudioDialog({
                     className={cn(
                       "absolute border-2 cursor-move transition-shadow flex flex-col justify-between select-none",
                       isSelected
-                        ? "shadow-[0_0_15px_rgba(16,185,129,0.35)] ring-1 ring-white/30"
+                        ? "shadow-[0_0_15px_rgba(16,185,129,0.35)] ring-1 ring-white/50"
                         : "opacity-80 hover:opacity-100"
                     )}
                   >
@@ -582,6 +582,7 @@ export function LayoutStudioDialog({
                     {/* Resize Handles (8 Handles: 4 corners + 4 edges) */}
                     {isSelected && (
                       <>
+                        {/* Corner Handles */}
                         <div
                           onPointerDown={(e) => startDrag(e, box.id, "nw")}
                           className="absolute -top-1.5 -left-1.5 size-3 bg-white rounded-xs border shadow cursor-nwse-resize z-30"
@@ -631,13 +632,13 @@ export function LayoutStudioDialog({
             </div>
 
             {/* Video Controls Bar */}
-            <div className="flex items-center gap-3 rounded-lg border border-stone-800 bg-stone-900/60 px-3 py-2">
+            <div className="flex items-center gap-3 rounded-lg border border-border bg-card/80 px-3 py-2 shadow-xs">
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
                 onClick={togglePlay}
-                className="size-8 text-stone-200 hover:text-white hover:bg-stone-800"
+                className="size-8 text-foreground hover:bg-accent"
               >
                 {playing ? <Pause className="size-4" /> : <Play className="size-4" />}
               </Button>
@@ -657,7 +658,7 @@ export function LayoutStudioDialog({
                 size="sm"
                 onClick={addBox}
                 disabled={boxes.length >= 4}
-                className="text-xs h-7 gap-1 border-stone-700 bg-stone-800/80 hover:bg-stone-700 text-stone-200"
+                className="text-xs h-7 gap-1 border-border bg-background hover:bg-accent text-foreground"
               >
                 <Plus className="size-3.5" />
                 Add Frame ({boxes.length}/4)
@@ -667,9 +668,9 @@ export function LayoutStudioDialog({
 
           {/* Right: 9:16 Vertical Live Preview Canvas */}
           <div className="lg:col-span-4 flex flex-col items-center gap-2">
-            <div className="w-full flex items-center justify-between text-xs text-stone-400">
-              <span className="font-medium text-stone-300">Live 9:16 Output Preview</span>
-              <span className="text-[11px] text-stone-500">Vertical Canvas</span>
+            <div className="w-full flex items-center justify-between text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">Live 9:16 Output Preview</span>
+              <span className="text-[11px]">Vertical Canvas</span>
             </div>
 
             <div className="relative w-full flex justify-center py-1">
@@ -677,7 +678,7 @@ export function LayoutStudioDialog({
                 ref={previewCanvasRefCallback}
                 width={540}
                 height={960}
-                className="w-auto h-[340px] sm:h-[400px] aspect-[9/16] rounded-xl bg-black border border-stone-800 shadow-xl shadow-black/60 object-contain"
+                className="w-auto h-[340px] sm:h-[400px] aspect-[9/16] rounded-xl bg-black border border-border shadow-md object-contain"
               />
             </div>
 
@@ -694,8 +695,8 @@ export function LayoutStudioDialog({
                     className={cn(
                       "flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-colors",
                       isSelected
-                        ? "border-white bg-stone-800 text-white shadow-sm"
-                        : "border-stone-800 bg-stone-900/60 text-stone-400 hover:text-stone-200"
+                        ? "border-foreground bg-accent text-foreground font-semibold shadow-xs"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground hover:bg-accent/60"
                     )}
                   >
                     <span className="size-2 rounded-full" style={{ backgroundColor: color }} />
@@ -709,14 +710,14 @@ export function LayoutStudioDialog({
 
         {/* Selected Box Settings & Vertical Scale Adjustments */}
         {selectedBox && (
-          <div className="rounded-xl border border-stone-800 bg-stone-900/50 p-3.5 space-y-3">
+          <div className="rounded-xl border border-border bg-card p-3.5 space-y-3 shadow-xs">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <span
                   className="size-3 rounded-full shrink-0"
                   style={{ backgroundColor: selectedBox.color || BOX_COLORS[0] }}
                 />
-                <span className="text-xs font-semibold text-white">
+                <span className="text-xs font-semibold text-foreground">
                   Frame Settings: {selectedBox.name}
                 </span>
               </div>
@@ -726,7 +727,7 @@ export function LayoutStudioDialog({
                   variant="ghost"
                   size="sm"
                   onClick={() => removeBox(selectedBox.id)}
-                  className="h-7 text-xs text-red-400 hover:text-red-300 hover:bg-red-500/10 gap-1"
+                  className="h-7 text-xs text-destructive hover:text-destructive hover:bg-destructive/10 gap-1"
                 >
                   <Trash2 className="size-3.5" />
                   Remove Frame
@@ -737,12 +738,12 @@ export function LayoutStudioDialog({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-center pt-1">
               {/* Box Name & Common Presets */}
               <div className="space-y-1.5">
-                <Label className="text-xs text-stone-300">Frame Label</Label>
+                <Label className="text-xs text-muted-foreground">Frame Label</Label>
                 <Input
                   value={selectedBox.name}
                   maxLength={30}
                   onChange={(e) => updateBox(selectedBox.id, { name: e.target.value })}
-                  className="h-8 text-xs bg-stone-950 border-stone-800 text-white"
+                  className="h-8 text-xs bg-background border-border text-foreground"
                 />
                 <div className="flex items-center gap-1 flex-wrap pt-0.5">
                   {COMMON_NAMES.slice(0, 5).map((preset) => (
@@ -750,7 +751,7 @@ export function LayoutStudioDialog({
                       key={preset}
                       type="button"
                       onClick={() => updateBox(selectedBox.id, { name: preset })}
-                      className="text-[10px] rounded px-1.5 py-0.5 bg-stone-800 text-stone-300 hover:bg-stone-700"
+                      className="text-[10px] rounded px-1.5 py-0.5 bg-muted text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
                     >
                       {preset}
                     </button>
@@ -760,9 +761,9 @@ export function LayoutStudioDialog({
 
               {/* Output Height Scale (% of 9:16 frame) */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs text-stone-300">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <Label className="text-xs">Output Height</Label>
-                  <span className="tabular-nums text-stone-400">
+                  <span className="tabular-nums text-foreground font-medium">
                     {Math.round(selectedBox.outH * 100)}%
                   </span>
                 </div>
@@ -773,16 +774,16 @@ export function LayoutStudioDialog({
                   step={1}
                   onValueChange={([val]) => updateBox(selectedBox.id, { outH: val / 100 })}
                 />
-                <p className="text-[10px] text-stone-500">
+                <p className="text-[10px] text-muted-foreground">
                   Adjust share of vertical output taken by this frame
                 </p>
               </div>
 
               {/* Output Vertical Position (Y %) */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs text-stone-300">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <Label className="text-xs">Vertical Position (Y)</Label>
-                  <span className="tabular-nums text-stone-400">
+                  <span className="tabular-nums text-foreground font-medium">
                     {Math.round(selectedBox.outY * 100)}%
                   </span>
                 </div>
@@ -793,7 +794,7 @@ export function LayoutStudioDialog({
                   step={1}
                   onValueChange={([val]) => updateBox(selectedBox.id, { outY: val / 100 })}
                 />
-                <p className="text-[10px] text-stone-500">
+                <p className="text-[10px] text-muted-foreground">
                   Position from top of output screen
                 </p>
               </div>
@@ -801,12 +802,11 @@ export function LayoutStudioDialog({
           </div>
         )}
 
-        <DialogFooter className="gap-2 sm:gap-0 pt-2 border-t border-stone-800">
+        <DialogFooter className="gap-2 sm:gap-0 pt-3 border-t border-border">
           <Button
             type="button"
             variant="outline"
             onClick={() => onOpenChange(false)}
-            className="border-stone-800 text-stone-300 hover:bg-stone-900"
           >
             Cancel
           </Button>
