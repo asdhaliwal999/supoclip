@@ -94,19 +94,18 @@ async def test_rate_limit_fails_over_to_fallback_models(retry_sleep):
 
 
 def test_fallback_chain_order():
-    chain = ai.get_model_fallback_chain("google:gemini-3.5-flash")
-    assert chain[0] == "google:gemini-3.5-flash"
-    assert "google:gemini-3.6-flash" in chain
-    assert "google:gemini-3.5-flash-lite" in chain
+    chain = ai.get_model_fallback_chain("google:gemini-3.5-flash-lite")
+    assert chain[0] == "google:gemini-3.5-flash-lite"
     assert "google:gemini-3.1-flash-lite" in chain
+    assert "google:gemini-3.5-flash" in chain
 
 
 def test_gemini_model_aliases():
-    assert ai._split_llm_name("google:gemini-3-flash-preview") == ("google", "gemini-3.5-flash")
-    assert ai._split_llm_name("google:gemini-2.0-flash") == ("google", "gemini-3.5-flash")
-    assert ai._split_llm_name("google:gemini-2.5-flash") == ("google", "gemini-3.5-flash")
-    assert ai._split_llm_name("google-gla:gemini-1.5-flash") == ("google-gla", "gemini-3.5-flash")
-    assert ai._split_llm_name("google:gemini-3.5-flash") == ("google", "gemini-3.5-flash")
+    assert ai._split_llm_name("google:gemini-3-flash-preview") == ("google", "gemini-3.5-flash-lite")
+    assert ai._split_llm_name("google:gemini-2.0-flash") == ("google", "gemini-3.5-flash-lite")
+    assert ai._split_llm_name("google:gemini-2.5-flash") == ("google", "gemini-3.5-flash-lite")
+    assert ai._split_llm_name("google-gla:gemini-1.5-flash") == ("google-gla", "gemini-3.5-flash-lite")
+    assert ai._split_llm_name("google:gemini-3.5-flash-lite") == ("google", "gemini-3.5-flash-lite")
 
 
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 529])

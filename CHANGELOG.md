@@ -6,8 +6,8 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-29
 
-- **New:** Multi-model Free Tier fallback chain for AI transcript analysis. When encountering rate limits (HTTP 429) on Google Gemini, transcript analysis automatically fails over through a prioritized chain of Free Tier models (`gemini-3.5-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-3.1-flash-lite-preview`), multiplying quota capacity and preventing processing interruptions without manual intervention. ([#601](https://github.com/FujiwaraChoki/supoclip/pull/601))
-- **Fixed:** AI transcript analysis upgrades to Gemini 3.5 Flash (`google:gemini-3.5-flash`), eliminating HTTP 429 rate limit failures caused by experimental preview daily limits. Added automatic daily quota exhaustion detection so unrecoverable quota limits fail fast with clear instructions instead of stalling in repetitive retries. ([#600](https://github.com/FujiwaraChoki/supoclip/pull/600))
+- **New:** Multi-model Free Tier fallback chain and request pacing for AI transcript analysis. Transcript analysis now prioritizes high-quota Free Tier models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`, `gemini-3.1-flash-lite-preview` with 1,500 requests/day) and caps concurrent comment highlight refinements, preventing burst 15 RPM and 20 RPD rate limit exhaustion and providing hundreds of hours of daily video processing on free tiers. ([#601](https://github.com/FujiwaraChoki/supoclip/pull/601))
+- **Fixed:** AI transcript analysis upgrades to Gemini 3.5 Flash Lite (`google:gemini-3.5-flash-lite`), eliminating HTTP 429 rate limit failures caused by experimental preview daily limits. Added automatic daily quota exhaustion detection so unrecoverable quota limits fail fast with clear instructions instead of stalling in repetitive retries. ([#600](https://github.com/FujiwaraChoki/supoclip/pull/600))
 
 ## 2026-11-28
 

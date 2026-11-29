@@ -470,15 +470,15 @@ SUPPORTED_LLM_PROVIDERS = {"google", "google-gla", "openai", "openrouter", "anth
 
 
 _MODEL_ALIASES: dict[str, str] = {
-    "gemini-3-flash-preview": "gemini-3.5-flash",
-    "gemini-3-flash": "gemini-3.5-flash",
-    "gemini-2.5-flash": "gemini-3.5-flash",
+    "gemini-3-flash-preview": "gemini-3.5-flash-lite",
+    "gemini-3-flash": "gemini-3.5-flash-lite",
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
     "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
-    "gemini-2.0-flash": "gemini-3.5-flash",
+    "gemini-2.0-flash": "gemini-3.5-flash-lite",
     "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
-    "gemini-1.5-flash": "gemini-3.5-flash",
+    "gemini-1.5-flash": "gemini-3.5-flash-lite",
     "gemini-1.5-flash-8b": "gemini-3.5-flash-lite",
-    "gemini-flash": "gemini-3.5-flash",
+    "gemini-flash": "gemini-3.5-flash-lite",
 }
 
 
@@ -1454,11 +1454,10 @@ def _is_transient_model_error(error: Exception) -> bool:
 
 
 DEFAULT_GOOGLE_FALLBACK_MODELS: tuple[str, ...] = (
-    "google:gemini-3.5-flash",
-    "google:gemini-3.6-flash",
     "google:gemini-3.5-flash-lite",
     "google:gemini-3.1-flash-lite",
     "google:gemini-3.1-flash-lite-preview",
+    "google:gemini-3.5-flash",
 )
 
 _exhausted_daily_models: set[str] = set()
@@ -2400,7 +2399,7 @@ async def refine_comment_highlight_with_llm(
             else RefinedCommentHighlight,
             retries=2,
         )
-        result = await agent.run(prompt)
+        result = await _run_transcript_analysis(agent, prompt, timeout_seconds=45)
         return result.output
     except Exception as exc:
         logger.warning(

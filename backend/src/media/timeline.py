@@ -709,7 +709,7 @@ def parse_timestamp_to_seconds(timestamp_str: str) -> float:
     """Parse timestamp string to seconds."""
     try:
         timestamp_str = timestamp_str.strip()
-        logger.info(f"Parsing timestamp: '{timestamp_str}'")  # Debug logging
+        # logger.info(f"Parsing timestamp: '{timestamp_str}'")  # Debug logging
 
         if ":" in timestamp_str:
             parts = timestamp_str.split(":")

@@ -2156,7 +2156,9 @@ class VideoService:
                             clip_length=clip_length,
                             max_clips=max_clips or 10,
                         )
-                        for cm in c_moments:
+                        # Refine top bookmarks with AI, while using clean 3s lead-in bounds for remaining
+                        # moments to keep tasks well within the provider's 15 requests/minute burst limit.
+                        for idx, cm in enumerate(c_moments):
                             sample = cm.get("text", "")
                             start_time = str(cm.get("start_time", "00:00"))
                             end_time = str(cm.get("end_time", "00:30"))
@@ -2166,9 +2168,15 @@ class VideoService:
                             hook_score = 88
                             hook_type = str(cm.get("hook_type", "Viewer Favorite"))
 
-                            if transcript and cm.get("anchor_time_str"):
+                            anchor_sec = float(cm.get("anchor_timestamp", 0))
+                            if anchor_sec > 0:
+                                lead_in = 3.0
+                                fixed_start_sec = max(0.0, anchor_sec - lead_in)
+                                start_time = format_timestamp(fixed_start_sec)
+                                end_time = format_timestamp(min(video_duration_sec, fixed_start_sec + 35.0))
+
+                            if transcript and cm.get("anchor_time_str") and idx < 4:
                                 try:
-                                    anchor_sec = float(cm.get("anchor_timestamp", 0))
                                     lead_in = 3.0
                                     fixed_start_sec = max(0.0, anchor_sec - lead_in)
                                     fixed_start_time = format_timestamp(fixed_start_sec)
