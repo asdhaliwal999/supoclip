@@ -53,11 +53,35 @@ async def test_exhausted_overload_is_bounded_and_has_safe_error(monkeypatch, ret
     with pytest.raises(RuntimeError, match="temporarily unavailable") as caught:
         await ai.get_most_relevant_parts_by_transcript("transcript")
 
-    assert agent.run.await_count == 3
-    assert [call.args[0] for call in retry_sleep.await_args_list] == [5, 10]
+    assert agent.run.await_count == ai.TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS
+    assert [call.args[0] for call in retry_sleep.await_args_list] == [5, 10, 20, 40]
     assert "sensitive transcript" not in str(caught.value)
     assert "sensitive transcript" not in caplog.text
     assert "sensitive transcript" not in "".join(traceback.format_exception(caught.value))
+
+
+async def test_daily_quota_failure_aborts_immediately_without_retrying(retry_sleep):
+    error = ModelHTTPError(429, "gemini-3-flash-preview", {
+        "error": {
+            "code": 429,
+            "message": "Resource exhausted",
+            "details": [{"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]
+        }
+    })
+    agent = SimpleNamespace(run=AsyncMock(side_effect=error))
+    with pytest.raises(RuntimeError, match="daily quota has been exceeded"):
+        await ai._run_transcript_analysis(agent, "prompt")
+
+    assert agent.run.await_count == 1
+    retry_sleep.assert_not_awaited()
+
+
+def test_gemini_model_aliases():
+    assert ai._split_llm_name("google:gemini-3-flash-preview") == ("google", "gemini-3.5-flash")
+    assert ai._split_llm_name("google:gemini-2.0-flash") == ("google", "gemini-3.5-flash")
+    assert ai._split_llm_name("google:gemini-2.5-flash") == ("google", "gemini-3.5-flash")
+    assert ai._split_llm_name("google-gla:gemini-1.5-flash") == ("google-gla", "gemini-3.5-flash")
+    assert ai._split_llm_name("google:gemini-3.5-flash") == ("google", "gemini-3.5-flash")
 
 
 @pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504, 529])

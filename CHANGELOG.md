@@ -4,6 +4,10 @@ What changed in SupoClip for people using the product. Newest dates are first.
 
 Add a line here when a pull request changes something a user can see. Use **New**, **Improved**, **Fixed**, or **Under the hood**, describe the change in plain language, and link the pull request. Skip internal-only work, or fold it into one **Under the hood** line. Do not include customer names, email addresses, user IDs, or anything else private.
 
+## 2026-11-29
+
+- **Fixed:** AI transcript analysis upgrades to Gemini 3.5 Flash (`google:gemini-3.5-flash`), eliminating HTTP 429 rate limit failures caused by experimental preview daily limits. Added automatic daily quota exhaustion detection so unrecoverable quota limits fail fast with clear instructions instead of stalling in repetitive retries. ([#600](https://github.com/FujiwaraChoki/supoclip/pull/600))
+
 ## 2026-11-28
 
 - **Fixed:** In the Studio Editor, clicking "Apply to all clips" for caption positioning or styling now updates drafts and caption metadata across all clips instantly instead of queueing heavy video preparation, repeated source downloads, and scene layout analysis for every clip in the task. ([#599](https://github.com/FujiwaraChoki/supoclip/pull/599))

@@ -205,7 +205,7 @@ def _ai_transliterate(text: str) -> Optional[str]:
             "- Return ONLY the transliterated text, nothing else.\n\n"
             f"Text:\n{text}"
         )
-        for model in ["gemini-3-flash-preview", "gemini-2.0-flash", "gemini-1.5-flash"]:
+        for model in ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview"]:
             try:
                 resp = client.models.generate_content(model=model, contents=prompt)
                 if resp.text:

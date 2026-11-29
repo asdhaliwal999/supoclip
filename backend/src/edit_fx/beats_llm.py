@@ -215,7 +215,7 @@ def get_beats_agent(model_name: str | None = None) -> Agent[None, EditPlanLLM]:
             model=model,
             output_type=_output_type(model_name),
             system_prompt=BEATS_SYSTEM_PROMPT,
-            output_retries=2,
+            retries=2,
         )
         _beats_agent_signature = signature
     return _beats_agent

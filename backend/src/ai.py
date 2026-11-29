@@ -470,10 +470,15 @@ SUPPORTED_LLM_PROVIDERS = {"google", "google-gla", "openai", "openrouter", "anth
 
 
 _MODEL_ALIASES: dict[str, str] = {
-    "gemini-2.5-flash": "gemini-3-flash-preview",
-    "gemini-2.5-flash-lite": "gemini-3-flash-preview",
-    "gemini-2.0-flash": "gemini-3-flash-preview",
-    "gemini-1.5-flash": "gemini-3-flash-preview",
+    "gemini-3-flash-preview": "gemini-3.5-flash",
+    "gemini-3-flash": "gemini-3.5-flash",
+    "gemini-2.5-flash": "gemini-3.5-flash",
+    "gemini-2.5-flash-lite": "gemini-3.5-flash-lite",
+    "gemini-2.0-flash": "gemini-3.5-flash",
+    "gemini-2.0-flash-lite": "gemini-3.5-flash-lite",
+    "gemini-1.5-flash": "gemini-3.5-flash",
+    "gemini-1.5-flash-8b": "gemini-3.5-flash-lite",
+    "gemini-flash": "gemini-3.5-flash",
 }
 
 
@@ -635,7 +640,7 @@ def get_transcript_agent(clip_length: str = "auto") -> Agent[None, TranscriptAna
             # Some local Ollama/OpenAI-compatible endpoints can return formatted
             # prose before settling on schema-valid JSON. Keep retries limited
             # while still allowing enough repair attempts for local models.
-            output_retries=2 if provider == "ollama" else 2,
+            retries=2 if provider == "ollama" else 2,
         )
         _transcript_agent_signature = signature
     return _transcript_agent
@@ -712,7 +717,7 @@ def get_rerank_agent() -> Agent[None, CandidateRanking]:
             model=_build_transcript_model(runtime_config, model_name),
             output_type=NativeOutput(CandidateRanking, strict=True) if _uses_native_output(model_name) else CandidateRanking,
             system_prompt=candidate_rerank_system_prompt,
-            output_retries=2,
+            retries=2,
         )
         _rerank_agent_signature = signature
     return _rerank_agent
@@ -795,7 +800,7 @@ def get_clip_edge_agent() -> Agent[None, ClipEdgeReview]:
             model=_build_transcript_model(runtime_config, model_name),
             output_type=NativeOutput(ClipEdgeReview, strict=True) if _uses_native_output(model_name) else ClipEdgeReview,
             system_prompt=clip_edge_system_prompt,
-            output_retries=2,
+            retries=2,
         )
         _edge_agent_signature = signature
     return _edge_agent
@@ -933,7 +938,7 @@ def get_broll_agent() -> Agent[None, BRollPlan]:
             model=_build_transcript_model(runtime_config, model_name),
             output_type=NativeOutput(BRollPlan, strict=True) if _uses_native_output(model_name) else BRollPlan,
             system_prompt=broll_plan_system_prompt,
-            output_retries=2,
+            retries=2,
         )
         _broll_agent_signature = signature
     return _broll_agent
@@ -1448,6 +1453,31 @@ def _is_transient_model_error(error: Exception) -> bool:
     return False
 
 
+def _is_daily_quota_exhausted(error: Exception) -> tuple[bool, str]:
+    """Check if an error represents an unrecoverable daily quota limit rather than a temporary burst."""
+    body = getattr(error, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error", {})
+        msg = err.get("message", "")
+        details = err.get("details", [])
+        for item in details:
+            if isinstance(item, dict):
+                quota_id = item.get("quotaId", "")
+                if "perday" in quota_id.lower() or "requests per day" in str(item).lower():
+                    return True, "daily requests quota exceeded"
+                if "retryDelay" in item:
+                    delay_str = str(item["retryDelay"])
+                    if delay_str.endswith("s"):
+                        try:
+                            if float(delay_str[:-1]) > 300:
+                                return True, f"quota retry delay ({delay_str}) exceeds recovery window"
+                        except ValueError:
+                            pass
+        if "per day limit exceeded" in msg.lower():
+            return True, "daily limit exceeded"
+    return False, ""
+
+
 async def _run_transcript_analysis(
     agent: Agent,
     prompt: str,
@@ -1473,6 +1503,21 @@ async def _run_transcript_analysis(
                     if not _is_transient_model_error(error):
                         raise
                     status = getattr(error, "status_code", None)
+
+                    if status == 429:
+                        exhausted, reason = _is_daily_quota_exhausted(error)
+                        if exhausted:
+                            logger.error(
+                                "AI analysis quota exhausted (%s); aborting retries. "
+                                "Use a production model (e.g. gemini-3.5-flash) or configure another LLM provider.",
+                                reason,
+                            )
+                            raise RuntimeError(
+                                f"The AI analysis service daily quota has been exceeded ({reason}). "
+                                "Please switch to a model with available quota (e.g. gemini-3.5-flash) "
+                                "or configure a different LLM provider."
+                            ) from None
+
                     if attempt == TRANSCRIPT_ANALYSIS_MAX_ATTEMPTS:
                         logger.error(
                             "AI analysis unavailable after %s attempts (%s, HTTP status %s)",
@@ -2275,7 +2320,7 @@ async def refine_comment_highlight_with_llm(
             output_type=NativeOutput(RefinedCommentHighlight, strict=True)
             if _uses_native_output(runtime_config.llm)
             else RefinedCommentHighlight,
-            output_retries=2,
+            retries=2,
         )
         result = await agent.run(prompt)
         return result.output
