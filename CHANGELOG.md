@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-29
 
+- **Improved:** Sections on the task clip wall with more than 10 clips now display 9 clips by default with an interactive 10th card to expand all remaining clips in place, complete with stacked depth accents, responsive hover states, and a "View fewer clips" button to collapse back. ([#611](https://github.com/FujiwaraChoki/supoclip/pull/611))
 - **Improved:** Added visual 9:16 miniature preview thumbnails for every layout template in the Studio Editor Framing inspector and Multi-Box Layout Studio, showing an exact diagram of speakers, facecams, main video, and picture-in-picture floating frames. ([#610](https://github.com/FujiwaraChoki/supoclip/pull/610))
 - **New:** Added a "PiP 2 Facecam" layout template combining top-left and top-right floating facecams over full main video, and added horizontal flip (X-axis mirror) toggles to all frames in the Layout Studio and sidebar inspector with instant live preview and export rendering. ([#609](https://github.com/FujiwaraChoki/supoclip/pull/609))
 - **Fixed:** Corrected live output preview accuracy in the Multi-Box Layout Studio. The preview canvas now uses centered source-cropping and a synchronized 60fps render loop with real source video dimensions and layer ordering, ensuring that what you drag and resize inside your frames on widescreen video accurately displays in the live 9:16 vertical preview without top-left skew or shifted crops. ([#608](https://github.com/FujiwaraChoki/supoclip/pull/608))

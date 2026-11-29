@@ -729,4 +729,49 @@ describe("task page cache and review fixes", () => {
     unmount();
     expect(client.getQueryData(taskDetailKeys.detail("task-1"))).toBeUndefined();
   });
+
+  it("limits sections with more than 10 clips to 9 clips, shows a 10th expand card, and toggles to show all and fewer clips", async () => {
+    const clips = Array.from({ length: 12 }, (_, i) => clip(i + 1, {
+      hook_type: "Viewer Favorite",
+      hook_title: `Comment Clip ${i + 1}`,
+      workflow_meta: { detection_source: "comment" },
+    }));
+    serve(task(), clips);
+    renderPage();
+
+    await screen.findByText("Viewer Comment Highlights");
+    expect(screen.getByText("12 clips")).toBeInTheDocument();
+
+    // Only first 9 clips are shown initially
+    expect(screen.getByText("Comment Clip 1")).toBeInTheDocument();
+    expect(screen.getByText("Comment Clip 9")).toBeInTheDocument();
+    expect(screen.queryByText("Comment Clip 10")).not.toBeInTheDocument();
+
+    // 10th slot card is shown
+    const expandCard = screen.getByRole("button", { name: "View all 12 clips" });
+    expect(expandCard).toBeInTheDocument();
+    expect(screen.getByText("+3")).toBeInTheDocument();
+    expect(screen.getByText("More Clips")).toBeInTheDocument();
+
+    // Click expand card to view all clips
+    fireEvent.click(expandCard);
+
+    // All 12 clips are now visible
+    expect(screen.getByText("Comment Clip 10")).toBeInTheDocument();
+    expect(screen.getByText("Comment Clip 11")).toBeInTheDocument();
+    expect(screen.getByText("Comment Clip 12")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View all 12 clips" })).not.toBeInTheDocument();
+
+    // "View fewer clips" button is visible
+    const viewFewerButton = screen.getByRole("button", { name: /view fewer clips/i });
+    expect(viewFewerButton).toBeInTheDocument();
+
+    // Click "View fewer clips" to collapse back
+    fireEvent.click(viewFewerButton);
+
+    // Back to 9 clips + expand card
+    expect(screen.getByText("Comment Clip 9")).toBeInTheDocument();
+    expect(screen.queryByText("Comment Clip 10")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View all 12 clips" })).toBeInTheDocument();
+  });
 });

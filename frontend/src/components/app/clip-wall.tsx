@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
-  Check, ChevronLeft, ChevronRight, Download, Flame, Loader2, Maximize2, MessageSquare,
+  ArrowDown, Check, ChevronLeft, ChevronRight, Download, Flame, Layers, Loader2, Maximize2, MessageSquare,
   Play, Scissors, Share2, Star, Trash2, TrendingUp,
 } from "lucide-react";
 import { ClipCover, ScoreRing } from "@/components/app/clip-cover";
@@ -597,3 +597,75 @@ export function EmptyState({ icon, title, body, tone, children }: { icon: React.
     </div>
   );
 }
+
+/**
+ * Interactive 10th slot card displayed when a section contains more than 10 clips.
+ * Occupies the exact footprint (aspect-[9/16] + bottom metadata) as a ClipTile,
+ * with stacked depth accents, glowing hover states, and click-to-expand behavior.
+ */
+export function SectionExpandCard({
+  count,
+  total,
+  onExpand,
+}: {
+  count: number;
+  total: number;
+  onExpand: () => void;
+}) {
+  return (
+    <article className="group @container flex flex-col animate-rise">
+      <div className="relative">
+        {/* Subtle stacked card deck backdrop for physical depth */}
+        <div className="pointer-events-none absolute inset-x-3 -top-2 h-3 rounded-t-xl border-t border-x border-border/60 bg-muted/30 opacity-70 transition-transform duration-300 group-hover:-translate-y-1" />
+        <div className="pointer-events-none absolute inset-x-6 -top-3.5 h-3.5 rounded-t-xl border-t border-x border-border/40 bg-muted/15 opacity-50 transition-transform duration-300 group-hover:-translate-y-1.5" />
+
+        <button
+          type="button"
+          onClick={onExpand}
+          aria-label={`View all ${total} clips`}
+          className="relative flex aspect-[9/16] w-full flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed border-border/80 bg-gradient-to-b from-card via-card/95 to-muted/40 p-4 text-center shadow-xs transition-all duration-300 hover:border-primary/50 hover:bg-gradient-to-b hover:from-card hover:to-primary/5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        >
+          {/* Ambient radial glow on hover */}
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,var(--primary)/10%,transparent_75%)] opacity-0 transition-opacity duration-300 group-hover:opacity-100" />
+
+          {/* Icon badge */}
+          <div className="relative mb-3 flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary ring-1 ring-primary/20 shadow-xs transition-all duration-300 group-hover:scale-110 group-hover:bg-primary group-hover:text-primary-foreground group-hover:shadow-md">
+            <Layers className="size-6 transition-transform duration-300 group-hover:rotate-6" />
+          </div>
+
+          {/* Count and title */}
+          <div className="relative space-y-0.5">
+            <span className="font-display text-2xl font-bold tracking-tight text-foreground sm:text-3xl tabular-nums">
+              +{count}
+            </span>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground transition-colors group-hover:text-foreground">
+              More Clips
+            </p>
+          </div>
+
+          {/* Supporting description */}
+          <p className="relative mt-2 line-clamp-2 px-1 text-[11px] leading-snug text-muted-foreground">
+            Click to expand all {total} clips in this section
+          </p>
+
+          {/* CTA badge */}
+          <div className="relative mt-4 inline-flex items-center gap-1.5 rounded-full border border-primary/20 bg-primary/5 px-3 py-1 text-[11px] font-semibold text-primary transition-all duration-300 group-hover:border-primary group-hover:bg-primary group-hover:text-primary-foreground">
+            <span>View all {total}</span>
+            <ArrowDown className="size-3 transition-transform duration-300 group-hover:translate-y-0.5" />
+          </div>
+        </button>
+      </div>
+
+      {/* Baseline alignment placeholder matching ClipTile's text area */}
+      <div className="mt-2.5 px-0.5 text-center">
+        <p className="text-xs font-medium text-muted-foreground transition-colors group-hover:text-foreground">
+          +{count} more in this section
+        </p>
+        <p className="mt-0.5 text-[11px] text-muted-foreground/70">
+          Click card to view all
+        </p>
+      </div>
+    </article>
+  );
+}
+

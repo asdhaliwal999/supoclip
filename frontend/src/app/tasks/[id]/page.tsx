@@ -52,6 +52,8 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clapperboard,
   Clock,
   Edit2,
@@ -73,7 +75,7 @@ import {
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
-import { ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
+import { ClipTile, ClipFocus, ProcessingPanel, ProcessingSlots, EmptyState, SectionExpandCard, clipProgressFromMessage, sourceTimestamp } from "@/components/app/clip-wall";
 import { orderedParts, seriesPartTotal, SeriesView, unfinishedSeries } from "@/components/app/series-view";
 import { HeroClipView } from "@/components/app/hero-clip-view";
 import { LockedMomentTile, PreviewBanner, usePreviewUnlock } from "@/components/app/preview-locked";
@@ -362,6 +364,7 @@ export default function TaskPage() {
   };
   const [sortBy, setSortBy] = useState<"score" | "timeline">("score");
   const [commentSortBy, setCommentSortBy] = useState<"likes" | "timeline">("likes");
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   // The first load picks the workflow's default order; after that the user's choice stays.
   const sortChosen = useRef(false);
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
@@ -1283,6 +1286,18 @@ export default function TaskPage() {
               const transcriptClips = sortedClips.filter((c) => getClipSource(c) === "transcript");
               const hasMultipleSources = [commentClips.length > 0, chatClips.length > 0, transcriptClips.length > 0].filter(Boolean).length > 1;
 
+              const isCommentExpanded = Boolean(expandedSections.comment);
+              const hasMoreThan10Comments = commentClips.length > 10;
+              const visibleCommentClips = hasMoreThan10Comments && !isCommentExpanded ? commentClips.slice(0, 9) : commentClips;
+
+              const isChatExpanded = Boolean(expandedSections.chat);
+              const hasMoreThan10Chat = chatClips.length > 10;
+              const visibleChatClips = hasMoreThan10Chat && !isChatExpanded ? chatClips.slice(0, 9) : chatClips;
+
+              const isTranscriptExpanded = Boolean(expandedSections.transcript);
+              const hasMoreThan10Transcript = transcriptClips.length > 10;
+              const visibleTranscriptClips = hasMoreThan10Transcript && !isTranscriptExpanded ? transcriptClips.slice(0, 9) : transcriptClips;
+
               return (
                 <div data-tour="task-clips" className="space-y-10">
                   {commentClips.length > 0 && (
@@ -1298,6 +1313,27 @@ export default function TaskPage() {
                               <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-xs font-semibold text-sky-600 dark:text-sky-400 tabular-nums">
                                 {commentClips.length} {commentClips.length === 1 ? "clip" : "clips"}
                               </span>
+                              {hasMoreThan10Comments && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setExpandedSections((prev) => ({ ...prev, comment: !isCommentExpanded }))}
+                                  className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                                >
+                                  {isCommentExpanded ? (
+                                    <>
+                                      <ChevronUp className="size-3" />
+                                      <span>Show fewer</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="size-3" />
+                                      <span>View all ({commentClips.length})</span>
+                                    </>
+                                  )}
+                                </Button>
+                              )}
                             </div>
                             <p className="text-xs text-muted-foreground">
                               Moments anchored to viewer timestamps and top audience comments
@@ -1338,7 +1374,7 @@ export default function TaskPage() {
                         )}
                       </div>
                       <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                        {commentClips.map((clip) => {
+                        {visibleCommentClips.map((clip) => {
                           const idx = sortedClips.findIndex((c) => c.id === clip.id);
                           return lockedPreview && idx === 0 ? (
                             <div key={clip.id} data-tour="preview-clip">{renderTile(clip, idx)}</div>
@@ -1346,7 +1382,29 @@ export default function TaskPage() {
                             renderTile(clip, idx)
                           );
                         })}
+                        {hasMoreThan10Comments && !isCommentExpanded && (
+                          <SectionExpandCard
+                            count={commentClips.length - 9}
+                            total={commentClips.length}
+                            onExpand={() => setExpandedSections((prev) => ({ ...prev, comment: true }))}
+                          />
+                        )}
                       </div>
+                      {hasMoreThan10Comments && isCommentExpanded && (
+                        <div className="mt-8 flex flex-col items-center justify-center gap-2 pt-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setExpandedSections((prev) => ({ ...prev, comment: false }))}
+                            className="group/btn inline-flex items-center gap-2 rounded-full border-border/80 bg-background/80 px-5 py-2 text-xs font-semibold shadow-xs transition-all hover:border-foreground/30 hover:bg-muted"
+                          >
+                            <ChevronUp className="size-3.5 transition-transform duration-200 group-hover/btn:-translate-y-0.5" />
+                            <span>View fewer clips (show 9)</span>
+                          </Button>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">Showing all {commentClips.length} clips</span>
+                        </div>
+                      )}
                     </section>
                   )}
 
@@ -1363,6 +1421,27 @@ export default function TaskPage() {
                               <span className="rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
                                 {chatClips.length} {chatClips.length === 1 ? "clip" : "clips"}
                               </span>
+                              {hasMoreThan10Chat && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => setExpandedSections((prev) => ({ ...prev, chat: !isChatExpanded }))}
+                                  className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                                >
+                                  {isChatExpanded ? (
+                                    <>
+                                      <ChevronUp className="size-3" />
+                                      <span>Show fewer</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <ChevronDown className="size-3" />
+                                      <span>View all ({chatClips.length})</span>
+                                    </>
+                                  )}
+                                </Button>
+                              )}
                             </div>
                             <p className="text-xs text-muted-foreground">
                               Viral moments detected from live chat emoji reactions and message bursts
@@ -1371,7 +1450,7 @@ export default function TaskPage() {
                         </div>
                       </div>
                       <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                        {chatClips.map((clip) => {
+                        {visibleChatClips.map((clip) => {
                           const idx = sortedClips.findIndex((c) => c.id === clip.id);
                           return lockedPreview && idx === 0 ? (
                             <div key={clip.id} data-tour="preview-clip">{renderTile(clip, idx)}</div>
@@ -1379,7 +1458,29 @@ export default function TaskPage() {
                             renderTile(clip, idx)
                           );
                         })}
+                        {hasMoreThan10Chat && !isChatExpanded && (
+                          <SectionExpandCard
+                            count={chatClips.length - 9}
+                            total={chatClips.length}
+                            onExpand={() => setExpandedSections((prev) => ({ ...prev, chat: true }))}
+                          />
+                        )}
                       </div>
+                      {hasMoreThan10Chat && isChatExpanded && (
+                        <div className="mt-8 flex flex-col items-center justify-center gap-2 pt-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setExpandedSections((prev) => ({ ...prev, chat: false }))}
+                            className="group/btn inline-flex items-center gap-2 rounded-full border-border/80 bg-background/80 px-5 py-2 text-xs font-semibold shadow-xs transition-all hover:border-foreground/30 hover:bg-muted"
+                          >
+                            <ChevronUp className="size-3.5 transition-transform duration-200 group-hover/btn:-translate-y-0.5" />
+                            <span>View fewer clips (show 9)</span>
+                          </Button>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">Showing all {chatClips.length} clips</span>
+                        </div>
+                      )}
                     </section>
                   )}
 
@@ -1397,6 +1498,27 @@ export default function TaskPage() {
                                 <span className="rounded-full bg-violet-500/10 px-2 py-0.5 text-xs font-semibold text-violet-600 dark:text-violet-400 tabular-nums">
                                   {transcriptClips.length} {transcriptClips.length === 1 ? "clip" : "clips"}
                                 </span>
+                                {hasMoreThan10Transcript && (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => setExpandedSections((prev) => ({ ...prev, transcript: !isTranscriptExpanded }))}
+                                    className="h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
+                                  >
+                                    {isTranscriptExpanded ? (
+                                      <>
+                                        <ChevronUp className="size-3" />
+                                        <span>Show fewer</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <ChevronDown className="size-3" />
+                                        <span>View all ({transcriptClips.length})</span>
+                                      </>
+                                    )}
+                                  </Button>
+                                )}
                               </div>
                               <p className="text-xs text-muted-foreground">
                                 Key moments and punchy segments detected from spoken audio
@@ -1406,7 +1528,7 @@ export default function TaskPage() {
                         </div>
                       )}
                       <div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                        {transcriptClips.map((clip) => {
+                        {visibleTranscriptClips.map((clip) => {
                           const idx = sortedClips.findIndex((c) => c.id === clip.id);
                           return lockedPreview && idx === 0 ? (
                             <div key={clip.id} data-tour="preview-clip">{renderTile(clip, idx)}</div>
@@ -1414,6 +1536,13 @@ export default function TaskPage() {
                             renderTile(clip, idx)
                           );
                         })}
+                        {hasMoreThan10Transcript && !isTranscriptExpanded && (
+                          <SectionExpandCard
+                            count={transcriptClips.length - 9}
+                            total={transcriptClips.length}
+                            onExpand={() => setExpandedSections((prev) => ({ ...prev, transcript: true }))}
+                          />
+                        )}
                         {lockedPreview && (preview?.locked ?? []).map((moment, index) => (
                           <LockedMomentTile
                             key={moment.position}
@@ -1425,6 +1554,21 @@ export default function TaskPage() {
                           />
                         ))}
                       </div>
+                      {hasMoreThan10Transcript && isTranscriptExpanded && (
+                        <div className="mt-8 flex flex-col items-center justify-center gap-2 pt-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setExpandedSections((prev) => ({ ...prev, transcript: false }))}
+                            className="group/btn inline-flex items-center gap-2 rounded-full border-border/80 bg-background/80 px-5 py-2 text-xs font-semibold shadow-xs transition-all hover:border-foreground/30 hover:bg-muted"
+                          >
+                            <ChevronUp className="size-3.5 transition-transform duration-200 group-hover/btn:-translate-y-0.5" />
+                            <span>View fewer clips (show 9)</span>
+                          </Button>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">Showing all {transcriptClips.length} clips</span>
+                        </div>
+                      )}
                     </section>
                   )}
                 </div>
