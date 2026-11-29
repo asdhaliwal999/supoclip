@@ -76,13 +76,35 @@ const FALLBACK_LOOK: CaptionLook = {
 };
 const HOOK_SIDE_MARGIN = 0.07, HOOK_TOP_MARGIN = 0.12;
 
+export const EMOJI_FONT_STACK = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", "Android Emoji", sans-serif';
+const EMOJI_REGEX = /(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\uD83C\uDFFB-\uD83C\uDFFF])*)/gu;
+const IS_EMOJI_TEST = /^\p{Extended_Pictographic}/u;
+
+export function isEmojiText(text: string): boolean {
+  return IS_EMOJI_TEST.test(text);
+}
+
+export interface TextSegment {
+  text: string;
+  isEmoji: boolean;
+}
+
+export function splitTextSegments(text: string): TextSegment[] {
+  if (!text) return [];
+  const parts = text.split(EMOJI_REGEX).filter(Boolean);
+  return parts.map((part) => ({
+    text: part,
+    isEmoji: isEmojiText(part),
+  }));
+}
+
 /** libass sizes fonts by ascender + descender, not the em box CSS uses. */
 function setAssFont(ctx: CanvasRenderingContext2D, font: string, size: number) {
-  ctx.font = `${size}px "Editor-${font}", sans-serif`;
+  ctx.font = `${size}px "Editor-${font}", ${EMOJI_FONT_STACK}`;
   const metrics = ctx.measureText("A"),
     height = metrics.fontBoundingBoxAscent + metrics.fontBoundingBoxDescent;
   const pixels = height > 0 ? size * size / height : size;
-  ctx.font = `${pixels}px "Editor-${font}", sans-serif`;
+  ctx.font = `${pixels}px "Editor-${font}", ${EMOJI_FONT_STACK}`;
   return pixels;
 }
 
@@ -813,28 +835,47 @@ function drawCaptions(
           boxPadding,
         );
         ctx.fill();
-      } else if (!look.backgroundColor && (outline || shadow)) {
-        ctx.save();
-        if (shadow) {
-          ctx.shadowColor = look.backColor;
-          ctx.shadowOffsetX = ctx.shadowOffsetY = shadow;
-        }
-        if (look.glow) ctx.filter = "blur(4px)";
-        ctx.strokeStyle = look.outlineColor;
-        ctx.lineWidth = outline * 2;
-        if (outline) ctx.strokeText(text, x, y);
-        else {
-          ctx.fillStyle = look.backColor;
-          ctx.fillText(text, x, y);
-        }
-        ctx.restore();
       }
-      ctx.fillStyle = isActive
-        ? style.accent
-        : word.highlight
-          ? look.emphasisColor
-          : style.color;
-      ctx.fillText(text, x, y);
+      const segments = splitTextSegments(text);
+      let segX = x;
+      for (const seg of segments) {
+        const segWidth = ctx.measureText(seg.text).width;
+        if (!look.backgroundColor && (outline || shadow) && !seg.isEmoji) {
+          ctx.save();
+          if (shadow) {
+            ctx.shadowColor = look.backColor;
+            ctx.shadowOffsetX = ctx.shadowOffsetY = shadow;
+          }
+          if (look.glow) ctx.filter = "blur(4px)";
+          ctx.strokeStyle = look.outlineColor;
+          ctx.lineWidth = outline * 2;
+          if (outline) ctx.strokeText(seg.text, segX, y);
+          else {
+            ctx.fillStyle = look.backColor;
+            ctx.fillText(seg.text, segX, y);
+          }
+          ctx.restore();
+        }
+        if (seg.isEmoji) {
+          if (shadow && !look.wordBox) {
+            ctx.save();
+            ctx.shadowColor = look.backColor;
+            ctx.shadowOffsetX = ctx.shadowOffsetY = shadow;
+            ctx.fillText(seg.text, segX, y);
+            ctx.restore();
+          } else {
+            ctx.fillText(seg.text, segX, y);
+          }
+        } else {
+          ctx.fillStyle = isActive
+            ? style.accent
+            : word.highlight
+              ? look.emphasisColor
+              : style.color;
+          ctx.fillText(seg.text, segX, y);
+        }
+        segX += segWidth;
+      }
       x += textWidth + space;
     }
   });
@@ -924,21 +965,38 @@ function drawHookTitle(
     }
     let x = -total / 2;
     for (const word of words) {
-      if (!boxed) {
-        ctx.save();
-        if (shadow) {
-          ctx.shadowColor = look.backColor;
-          ctx.shadowOffsetX = ctx.shadowOffsetY = shadow;
+      const segments = splitTextSegments(word);
+      for (const seg of segments) {
+        const segWidth = ctx.measureText(seg.text).width;
+        if (!boxed && !seg.isEmoji) {
+          ctx.save();
+          if (shadow) {
+            ctx.shadowColor = look.backColor;
+            ctx.shadowOffsetX = ctx.shadowOffsetY = shadow;
+          }
+          ctx.strokeStyle = look.outlineColor;
+          ctx.lineWidth = outline * 2;
+          ctx.strokeText(seg.text, x, y);
+          ctx.restore();
         }
-        ctx.strokeStyle = look.outlineColor;
-        ctx.lineWidth = outline * 2;
-        ctx.strokeText(word, x, y);
-        ctx.restore();
+        if (seg.isEmoji) {
+          if (shadow) {
+            ctx.save();
+            ctx.shadowColor = look.backColor;
+            ctx.shadowOffsetX = ctx.shadowOffsetY = shadow;
+            ctx.fillText(seg.text, x, y);
+            ctx.restore();
+          } else {
+            ctx.fillText(seg.text, x, y);
+          }
+        } else {
+          // Numbers take the accent; the export also accents power words.
+          ctx.fillStyle = /\d/.test(seg.text) ? look.emphasisColor : style.color;
+          ctx.fillText(seg.text, x, y);
+        }
+        x += segWidth;
       }
-      // Numbers take the accent; the export also accents power words.
-      ctx.fillStyle = /\d/.test(word) ? look.emphasisColor : style.color;
-      ctx.fillText(word, x, y);
-      x += ctx.measureText(word).width + space;
+      x += space;
     }
   });
   ctx.restore();

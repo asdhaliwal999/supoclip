@@ -6,6 +6,7 @@ Add a line here when a pull request changes something a user can see. Use **New*
 
 ## 2026-11-29
 
+- **Fixed:** Emojis in captions and hook titles now render in full, vibrant native color across the Studio Editor, preview playback, and rendered video export. Emojis are no longer flattened with black outline strokes or filled with monochrome text color, and subtitle renderers isolate emoji glyphs without border outlines or shadow artifacts. ([#612](https://github.com/FujiwaraChoki/supoclip/pull/612))
 - **Improved:** Sections on the task clip wall with more than 10 clips now display 9 clips by default with an interactive 10th card to expand all remaining clips in place, complete with stacked depth accents, responsive hover states, and a "View fewer clips" button to collapse back. ([#611](https://github.com/FujiwaraChoki/supoclip/pull/611))
 - **Improved:** Added visual 9:16 miniature preview thumbnails for every layout template in the Studio Editor Framing inspector and Multi-Box Layout Studio, showing an exact diagram of speakers, facecams, main video, and picture-in-picture floating frames. ([#610](https://github.com/FujiwaraChoki/supoclip/pull/610))
 - **New:** Added a "PiP 2 Facecam" layout template combining top-left and top-right floating facecams over full main video, and added horizontal flip (X-axis mirror) toggles to all frames in the Layout Studio and sidebar inspector with instant live preview and export rendering. ([#609](https://github.com/FujiwaraChoki/supoclip/pull/609))

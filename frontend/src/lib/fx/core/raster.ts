@@ -162,6 +162,22 @@ function draw(ctx: FxContext2D, op: DrawOp, host: FxHost, base: Mat2D) {
 
 // ----------------------------------------------------------------------------------------------- text
 
+const EMOJI_REGEX = /(\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\uD83C\uDFFB-\uD83C\uDFFF])*)/gu;
+const IS_EMOJI_TEST = /^\p{Extended_Pictographic}/u;
+
+function isEmojiText(text: string): boolean {
+  return IS_EMOJI_TEST.test(text);
+}
+
+function splitTextSegments(text: string): { text: string; isEmoji: boolean }[] {
+  if (!text) return [];
+  const parts = text.split(EMOJI_REGEX).filter(Boolean);
+  return parts.map((part) => ({
+    text: part,
+    isEmoji: isEmojiText(part),
+  }));
+}
+
 function drawText(ctx: FxContext2D, op: TextOp, base: Mat2D) {
   if (op.alpha <= 0 || !op.text || op.px <= 0) return;
   const stroke = op.stroke && op.strokePx > 0 ? op.stroke : null;
@@ -194,12 +210,28 @@ function drawText(ctx: FxContext2D, op: TextOp, base: Mat2D) {
       ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
     }
   };
+
   const paint = (mode: "stroke" | "fill") => {
     setShadow(shadowPending);
     shadowPending = false;
     if (manual) drawSpaced(ctx, op, mode, y);
-    else if (mode === "stroke") ctx.strokeText(op.text, op.x, y);
-    else ctx.fillText(op.text, op.x, y);
+    else if (mode === "stroke") {
+      const segments = splitTextSegments(op.text);
+      if (segments.some((s) => s.isEmoji)) {
+        const fullW = ctx.measureText(op.text).width;
+        let segX = op.align === "center" ? op.x - fullW / 2 : op.align === "right" ? op.x - fullW : op.x;
+        const align = ctx.textAlign;
+        ctx.textAlign = "left";
+        for (const seg of segments) {
+          const w = ctx.measureText(seg.text).width;
+          if (!seg.isEmoji) ctx.strokeText(seg.text, segX, y);
+          segX += w;
+        }
+        ctx.textAlign = align;
+      } else {
+        ctx.strokeText(op.text, op.x, y);
+      }
+    } else ctx.fillText(op.text, op.x, y);
   };
   if (stroke) {
     ctx.strokeStyle = stroke;
@@ -250,8 +282,9 @@ function drawSpaced(ctx: FxContext2D, op: TextOp, mode: "stroke" | "fill", y: nu
   const align = ctx.textAlign;
   ctx.textAlign = "left";
   chars.forEach((c, i) => {
-    if (mode === "stroke") ctx.strokeText(c, x, y);
-    else ctx.fillText(c, x, y);
+    if (mode === "stroke") {
+      if (!isEmojiText(c)) ctx.strokeText(c, x, y);
+    } else ctx.fillText(c, x, y);
     x += widths[i] + op.letterSpacing;
   });
   ctx.textAlign = align;

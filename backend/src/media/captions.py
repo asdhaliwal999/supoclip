@@ -49,6 +49,18 @@ from .timeline import (
     get_words_in_range,
 )
 
+EMOJI_REGEX = re.compile(
+    r"("
+    r"(?:"
+    r"[\U0001F000-\U0001FAFF]"
+    r"|[\u2600-\u27BF]"
+    r"|[\u2300-\u23FF]"
+    r"|[\u2B50-\u2B55]"
+    r"|[\u200D\uFE0F]"
+    r")+"
+    r")"
+)
+
 
 def get_scaled_font_size(base_font_size: int, video_width: int) -> int:
     """Scale caption font size by output width while preserving user choices.
@@ -521,15 +533,25 @@ def build_hook_title_ass(
     )
 
     # Accent power words / numbers in the template highlight colour.
+    # Preserve full native colour for emojis without applying outline stroke or text tint.
     rendered_lines: List[str] = []
     for line in lines:
-        spans: List[str] = []
+        word_spans: List[str] = []
         for word in line.split():
-            token = normalize_token(word)
-            accented = bool(token) and (token in POWER_WORDS or any(c.isdigit() for c in token))
-            color = highlight if accented else primary
-            spans.append(f"{{\\c{color}}}{escape_ass_text(word)}")
-        rendered_lines.append(" ".join(spans))
+            subparts = [p for p in EMOJI_REGEX.split(word) if p]
+            part_spans: List[str] = []
+            for subpart in subparts:
+                if EMOJI_REGEX.fullmatch(subpart):
+                    part_spans.append(
+                        f"{{\\fn{EMOJI_FONT_NAME}\\bord0\\shad0}}{subpart}{{\\fn{font_name}\\bord{outline_px}\\shad{shadow_px}}}"
+                    )
+                else:
+                    token = normalize_token(subpart)
+                    accented = bool(token) and (token in POWER_WORDS or any(c.isdigit() for c in token))
+                    color = highlight if accented else primary
+                    part_spans.append(f"{{\\c{color}}}{escape_ass_text(subpart)}")
+            word_spans.append("".join(part_spans))
+        rendered_lines.append(" ".join(word_spans))
     text = "\\N".join(rendered_lines)
 
     start = 0.12
@@ -560,7 +582,19 @@ def build_hook_title_ass(
     ]
     if heavy:
         # libass has no soft shadow: a blurred, half-transparent black copy with a wider edge, under the crisp title.
-        plain = "\\N".join(escape_ass_text(line) for line in lines)
+        # Make emojis 100% transparent in the shadow layer so they don't produce an opaque black silhouette blob.
+        plain_lines: List[str] = []
+        for line in lines:
+            line_parts: List[str] = []
+            for p in EMOJI_REGEX.split(line):
+                if not p:
+                    continue
+                if EMOJI_REGEX.fullmatch(p):
+                    line_parts.append(f"{{\\alpha&HFF&}}{p}{{\\alpha&H73&}}")
+                else:
+                    line_parts.append(escape_ass_text(p))
+            plain_lines.append("".join(line_parts))
+        plain = "\\N".join(plain_lines)
         blur = max(4, round(hook_px * 0.09))
         events.insert(0, (
             f"Dialogue: 0,{ass_timestamp(start)},{ass_timestamp(end)},Hook,,0,0,0,,"
@@ -1045,13 +1079,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         text = str(word.get("text", ""))
         if uppercase:
             text = text.upper()
-        disp = escape_ass_text(text)
         emoji = emoji_by_idx.get(global_idx)
         if emoji:
-            # Force the colour-emoji font for the glyph; the next word's span
-            # re-declares the caption font, so no explicit restore is needed.
-            disp = f"{disp} {{\\fn{EMOJI_FONT_NAME}}}{emoji}"
-        return disp
+            text = f"{text} {emoji}"
+        return text
+
+    def wrap_emojis_in_span(text: str, color: str, bord: int, shad: int) -> str:
+        parts = [p for p in EMOJI_REGEX.split(text) if p]
+        res: List[str] = []
+        for p in parts:
+            if EMOJI_REGEX.fullmatch(p):
+                res.append(f"{{\\fn{EMOJI_FONT_NAME}\\bord0\\shad0}}{p}{{\\fn{font_name}\\bord{bord}\\shad{shad}\\c{color}}}")
+            else:
+                res.append(escape_ass_text(p))
+        return "".join(res)
 
     # The active word is distinguished by COLOUR only (and an optional box). We
     # deliberately do NOT scale individual words: scaling a word changes its
@@ -1059,17 +1100,23 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     # caption visibly vibrate as each word pops. The "pop" lives as a one-shot
     # line entrance instead (see below).
     def active_span(disp: str) -> str:
+        active_bord = box_bord if word_box else outline_px
+        active_shad = 0 if word_box else shadow_px
         tags = f"{font_tag}\\c{highlight}"
         if word_box:
             tags += f"\\3c{box_color}\\bord{box_bord}\\shad0"
-        return f"{{{tags}}}{disp}"
+        wrapped = wrap_emojis_in_span(disp, highlight, active_bord, active_shad)
+        return f"{{{tags}}}{wrapped}"
 
     def idle_span(global_idx: int, disp: str) -> str:
         color = emphasis_color if (enable_emphasis and global_idx in emphasis_idx) else primary
+        idle_bord = outline_px
+        idle_shad = shadow_px
         tags = f"{font_tag}\\c{color}"
         if word_box:
             tags += f"\\3c{outline}\\bord{outline_px}\\shad{shadow_px}"
-        return f"{{{tags}}}{disp}"
+        wrapped = wrap_emojis_in_span(disp, color, idle_bord, idle_shad)
+        return f"{{{tags}}}{wrapped}"
 
     # Subtle one-shot entrance for the whole line (uniform scale, centred), shown
     # only as the first word of a chunk appears — gives a pop without any

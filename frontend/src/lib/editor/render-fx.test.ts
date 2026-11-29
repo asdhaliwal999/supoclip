@@ -224,6 +224,31 @@ describe("text layers with dynamic edits", () => {
     expect(box.y).toBeGreaterThan(0.11 * 1920);                               // the ASS title's top margin
     expect(textEditorLayout(ctx, classic, 1080, 1920, 1, "hook").fontFamily).toBeUndefined();
   });
+
+  it("renders emojis without stroke in classic hook titles and captions to preserve color", () => {
+    const titled: EditDocument = { ...draft, hookTitle: '"LADIES AND GENEMEN" 😭😱🙏' };
+    const { ctx } = canvas(1080, 1920);
+    const stroked: string[] = [];
+    const filled: string[] = [];
+    const origStroke = ctx.strokeText.bind(ctx);
+    const origFill = ctx.fillText.bind(ctx);
+    ctx.strokeText = (text: string, x: number, y: number) => {
+      stroked.push(text);
+      origStroke(text, x, y);
+    };
+    ctx.fillText = (text: string, x: number, y: number) => {
+      filled.push(text);
+      origFill(text, x, y);
+    };
+    drawEditorTextLayer(ctx, titled, 1080, 1920, 1, undefined, "hook");
+    expect(stroked).toContain('"LADIES');
+    expect(stroked).toContain('AND');
+    expect(stroked).toContain('GENEMEN"');
+    expect(stroked.some((s) => s.includes("😭") || s.includes("😱") || s.includes("🙏"))).toBe(false);
+    expect(filled).toContain("😭");
+    expect(filled).toContain("😱");
+    expect(filled).toContain("🙏");
+  });
 });
 
 it("blends the loop crossfade only into frame 0 of the scene being drawn", () => {

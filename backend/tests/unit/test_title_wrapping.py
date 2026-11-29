@@ -38,3 +38,16 @@ def test_chinese_point_label_wraps():
         [{"text": CHINESE, "start": 5.0}], {}, 1080, 1920, 20.0, "Arial", 62, hook_end=4.0
     )
     assert "\\N" in events[0]
+
+
+def test_emojis_in_hook_title_isolated_with_font_and_no_border():
+    title = '"LADIES AND GENEMEN" 😭😱🙏'
+    _, events = build_hook_title_ass(title, {}, 1080, 1920, 6, "Poppins-ExtraBold", 62, heavy=True)
+    # The main dialogue line (events[1] when heavy, as events[0] is shadow)
+    dialogue = events[1]
+    assert "\\fnNoto Color Emoji\\bord0\\shad0" in dialogue
+    assert "😭😱🙏" in dialogue
+    # The shadow layer (events[0]) hides emojis with alpha to avoid black silhouette blobs
+    shadow = events[0]
+    assert "\\alpha&HFF&" in shadow
+
