@@ -280,40 +280,52 @@ export function drawEditorFrame(
 
   if (doc.framing.fit === "custom" && doc.framing.boxes && doc.framing.boxes.length > 0) {
     for (const box of doc.framing.boxes) {
-      const sx = Math.max(0, Math.min(1, box.x)) * sourceWidth;
-      const sy = Math.max(0, Math.min(1, box.y)) * sourceHeight;
-      const sw = Math.max(1, Math.min(1 - box.x, box.w)) * sourceWidth;
-      const sh = Math.max(1, Math.min(1 - box.y, box.h)) * sourceHeight;
       const dx = Math.round(box.outX * width);
       const dy = Math.round(box.outY * height);
       const dw = Math.max(1, Math.round(box.outW * width));
       const dh = Math.max(1, Math.round(box.outH * height));
 
-      let renderX = dx, renderY = dy, renderW = dw, renderH = dh;
-      if (box.fit === "contain") {
-        const scale = Math.min(dw / sw, dh / sh);
-        renderW = Math.round(sw * scale);
-        renderH = Math.round(sh * scale);
-        renderX = dx + Math.round((dw - renderW) / 2);
-        renderY = dy + Math.round((dh - renderH) / 2);
-      } else {
-        const scale = Math.max(dw / sw, dh / sh);
-        renderW = Math.round(sw * scale);
-        renderH = Math.round(sh * scale);
-        renderX = dx + Math.round((dw - renderW) / 2);
-        renderY = dy + Math.round((dh - renderH) / 2);
-      }
+      const rBoxX = Math.max(0, Math.min(1, box.x));
+      const rBoxY = Math.max(0, Math.min(1, box.y));
+      const rBoxW = Math.max(0.01, Math.min(1 - rBoxX, box.w));
+      const rBoxH = Math.max(0.01, Math.min(1 - rBoxY, box.h));
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(dx, dy, dw, dh);
-      ctx.clip();
-      draw(
-        { x: renderX, y: renderY, width: renderW, height: renderH },
-        ctx,
-        { sx, sy, sw, sh },
-      );
-      ctx.restore();
+      const boxPixelW = rBoxW * sourceWidth;
+      const boxPixelH = rBoxH * sourceHeight;
+
+      if (box.fit === "contain") {
+        const ratio = Math.min(dw / boxPixelW, dh / boxPixelH);
+        const rw = Math.round(boxPixelW * ratio);
+        const rh = Math.round(boxPixelH * ratio);
+        const rx = dx + Math.round((dw - rw) / 2);
+        const ry = dy + Math.round((dh - rh) / 2);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(dx, dy, dw, dh);
+        ctx.clip();
+        draw(
+          { x: rx, y: ry, width: rw, height: rh },
+          ctx,
+          { sx: rBoxX * sourceWidth, sy: rBoxY * sourceHeight, sw: boxPixelW, sh: boxPixelH },
+        );
+        ctx.restore();
+      } else {
+        const ratio = Math.max(dw / boxPixelW, dh / boxPixelH);
+        const cw = Math.min(boxPixelW, dw / ratio);
+        const ch = Math.min(boxPixelH, dh / ratio);
+        const sx = Math.max(0, Math.min(sourceWidth - cw, rBoxX * sourceWidth + (boxPixelW - cw) / 2));
+        const sy = Math.max(0, Math.min(sourceHeight - ch, rBoxY * sourceHeight + (boxPixelH - ch) / 2));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(dx, dy, dw, dh);
+        ctx.clip();
+        draw(
+          { x: dx, y: dy, width: dw, height: dh },
+          ctx,
+          { sx, sy, sw: cw, sh: ch },
+        );
+        ctx.restore();
+      }
     }
   } else {
     draw(frameRect(doc.framing, sourceWidth, sourceHeight, width, height), ctx);
@@ -418,7 +430,58 @@ function drawBase(ctx: CanvasRenderingContext2D, f: FrameSources) {
   ctx.fillStyle = "black";
   ctx.fillRect(0, 0, f.out.width, f.out.height);
   ctx.filter = [f.effects, grade].filter(Boolean).join(" ") || "none";
-  f.draw(frameRect(f.doc.framing, f.sourceWidth, f.sourceHeight, f.out.width, f.out.height), ctx);
+  if (f.doc.framing.fit === "custom" && f.doc.framing.boxes && f.doc.framing.boxes.length > 0) {
+    for (const box of f.doc.framing.boxes) {
+      const dx = Math.round(box.outX * f.out.width);
+      const dy = Math.round(box.outY * f.out.height);
+      const dw = Math.max(1, Math.round(box.outW * f.out.width));
+      const dh = Math.max(1, Math.round(box.outH * f.out.height));
+
+      const rBoxX = Math.max(0, Math.min(1, box.x));
+      const rBoxY = Math.max(0, Math.min(1, box.y));
+      const rBoxW = Math.max(0.01, Math.min(1 - rBoxX, box.w));
+      const rBoxH = Math.max(0.01, Math.min(1 - rBoxY, box.h));
+
+      const boxPixelW = rBoxW * f.sourceWidth;
+      const boxPixelH = rBoxH * f.sourceHeight;
+
+      if (box.fit === "contain") {
+        const ratio = Math.min(dw / boxPixelW, dh / boxPixelH);
+        const rw = Math.round(boxPixelW * ratio);
+        const rh = Math.round(boxPixelH * ratio);
+        const rx = dx + Math.round((dw - rw) / 2);
+        const ry = dy + Math.round((dh - rh) / 2);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(dx, dy, dw, dh);
+        ctx.clip();
+        f.draw(
+          { x: rx, y: ry, width: rw, height: rh },
+          ctx,
+          { sx: rBoxX * f.sourceWidth, sy: rBoxY * f.sourceHeight, sw: boxPixelW, sh: boxPixelH },
+        );
+        ctx.restore();
+      } else {
+        const ratio = Math.max(dw / boxPixelW, dh / boxPixelH);
+        const cw = Math.min(boxPixelW, dw / ratio);
+        const ch = Math.min(boxPixelH, dh / ratio);
+        const sx = Math.max(0, Math.min(f.sourceWidth - cw, rBoxX * f.sourceWidth + (boxPixelW - cw) / 2));
+        const sy = Math.max(0, Math.min(f.sourceHeight - ch, rBoxY * f.sourceHeight + (boxPixelH - ch) / 2));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(dx, dy, dw, dh);
+        ctx.clip();
+        f.draw(
+          { x: dx, y: dy, width: dw, height: dh },
+          ctx,
+          { sx, sy, sw: cw, sh: ch },
+        );
+        ctx.restore();
+      }
+    }
+  } else {
+    f.draw(frameRect(f.doc.framing, f.sourceWidth, f.sourceHeight, f.out.width, f.out.height), ctx);
+  }
   ctx.filter = grade || "none";
   const broll = f.broll;
   if (broll && broll.alpha > 0 && broll.width > 0 && broll.height > 0) {
